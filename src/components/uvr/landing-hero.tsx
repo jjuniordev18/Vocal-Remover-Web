@@ -6,7 +6,14 @@ import {
   Play, SkipBack, SkipForward, Check, Loader2, Hourglass, AudioLines,
 } from 'lucide-react';
 
-const STEPS = [
+type Step = {
+  icon: typeof MousePointerClick;
+  title: string;
+  text?: string;
+  bullets?: string[];
+};
+
+const STEPS: Step[] = [
   {
     icon: MousePointerClick,
     title: '1. Escolha a música',
@@ -19,8 +26,12 @@ const STEPS = [
   },
   {
     icon: MonitorPlay,
-    title: '3. Ouça e baixe os stems',
-    text: 'Alterne entre vozes e instrumental ao vivo, mixe os 4 stems e exporte em WAV ou MP3.',
+    title: '3. Ouça, mixe e baixe os stems',
+    bullets: [
+      'Dê play apenas nas vozes ou apenas no instrumental e compare com a música original no modo A/B.',
+      'Ajuste o volume de cada stem — vozes, instrumental, bateria e baixo — como em uma mesa de som.',
+      'Baixe o resultado em WAV ou MP3, pronto para karaokê, remixes ou vídeos.',
+    ],
   },
 ];
 
@@ -398,34 +409,44 @@ export function LandingHero() {
                   ))}
                 </div>
 
-                {/* espectrograma animado — preenche a área abaixo dos stems */}
-                <div className="relative flex h-14 items-center gap-[3px] overflow-hidden rounded-md border border-[var(--line-strong)] bg-[var(--bg-inset)] px-2">
-                  {Array.from({ length: 40 }).map((_, i) => {
-                    const colors = ['var(--accent)', '#2dd4bf', '#c084fc', '#22d3ee'];
-                    const h = (18 + Math.abs(Math.sin(i * 0.7 + 0.9)) * 62).toFixed(2);
-                    return (
-                      <div
-                        key={i}
-                        className="bar-dance bar-mid flex-1 rounded-sm motion-reduce:animate-none"
-                        style={{
-                          height: `${h}%`,
-                          backgroundColor: colors[i % 4],
-                          opacity: '0.62',
-                          animationDelay: `${((i % 10) * 0.17).toFixed(2)}s`,
-                          animationDuration: `${(1.2 + (i % 4) * 0.23).toFixed(2)}s`,
-                        }}
-                      />
-                    );
-                  })}
-                  <span
-                    aria-hidden
-                    className="scan-line absolute inset-y-1 w-px bg-gradient-to-b from-transparent via-[var(--accent)]/60 to-transparent"
-                  />
-                  <span className="absolute right-2 top-1.5 text-[8.5px] font-semibold uppercase tracking-wider text-[var(--text-5)]">
-                    espectrograma · ao vivo
-                  </span>
-                </div>
               </div>
+            </div>
+
+            {/* espectrograma animado — faixa de largura total, mais alta e densa */}
+            <div className="relative mt-2.5 flex h-20 items-center gap-[3px] overflow-hidden rounded-md border border-[var(--line-strong)] bg-[var(--bg-inset)] px-2 sm:h-24">
+              {Array.from({ length: 60 }).map((_, i) => {
+                const colors = ['var(--accent)', '#2dd4bf', '#c084fc', '#22d3ee'];
+                // onda composta (2 senoides) = silhueta mais orgânica;
+                // toFixed: o SSR do React arredonda % a 4 decimais — sem isso dá mismatch de hidratação
+                const t = Math.abs(Math.sin(i * 0.31) * 0.6 + Math.sin(i * 0.11 + 1.7) * 0.4);
+                const h = (14 + t * 76).toFixed(2);
+                return (
+                  <div
+                    key={i}
+                    className={`bar-dance bar-mid flex-1 rounded-sm motion-reduce:animate-none${
+                      i % 2 === 1 ? ' hidden sm:block' : ''
+                    }`}
+                    style={{
+                      height: `${h}%`,
+                      backgroundColor: colors[i % 4],
+                      opacity: '0.62',
+                      animationDelay: `${((i % 10) * 0.17).toFixed(2)}s`,
+                      animationDuration: `${(1.2 + (i % 4) * 0.23).toFixed(2)}s`,
+                    }}
+                  />
+                );
+              })}
+              <span
+                aria-hidden
+                className="scan-line absolute inset-y-1 w-px bg-gradient-to-b from-transparent via-[var(--accent)]/60 to-transparent"
+              />
+              <span className="absolute right-2 top-1.5 flex items-center gap-1.5 rounded-full border border-[var(--line-strong)] bg-[var(--bg-elev)]/80 px-2 py-0.5 text-[8.5px] font-semibold uppercase tracking-wider text-[var(--text-5)] backdrop-blur-sm">
+                <span className="relative flex size-1.5">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--accent)] opacity-60 motion-reduce:animate-none" />
+                  <span className="relative inline-flex size-1.5 rounded-full bg-[var(--accent)]" />
+                </span>
+                espectrograma · ao vivo
+              </span>
             </div>
 
             {/* faixa de status */}
@@ -442,7 +463,6 @@ export function LandingHero() {
                 </span>
                 WebGPU ativo
               </span>
-              <span className="ml-auto hidden sm:inline">2 stems prontos · export WAV/MP3</span>
             </div>
           </div>
         </Tilt>
@@ -455,7 +475,22 @@ export function LandingHero() {
               <SpotCard className="reveal h-full p-4">
                 <s.icon className="mb-2 size-5 text-[var(--accent)]" />
                 <h3 className="text-[14px] font-bold text-[var(--text-1)]">{s.title}</h3>
-                <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-4)]">{s.text}</p>
+                {s.text && (
+                  <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-4)]">{s.text}</p>
+                )}
+                {s.bullets && (
+                  <ul className="mt-1.5 space-y-1.5">
+                    {s.bullets.map((b) => (
+                      <li
+                        key={b.slice(0, 18)}
+                        className="flex items-start gap-1.5 text-[11.5px] leading-snug text-[var(--text-4)]"
+                      >
+                        <Check className="mt-[2px] size-3 shrink-0 text-[var(--accent)]" />
+                        <span>{b}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <span
                   aria-hidden
                   className="pointer-events-none absolute -right-3 -top-4 text-[64px] font-black leading-none text-[var(--text-1)]/[0.05]"
