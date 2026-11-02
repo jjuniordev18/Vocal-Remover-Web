@@ -4,7 +4,6 @@ import { useState } from 'react';
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   Rocket, Cpu, SlidersHorizontal, Mic2, FileDown, LifeBuoy, Lightbulb, AlertTriangle,
 } from 'lucide-react';
@@ -111,19 +110,19 @@ export function TutorialModal({ open, onOpenChange }: { open: boolean; onOpenCha
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl gap-0 overflow-hidden border-[#3d415a] bg-[#1e1f2b] p-0 text-[#e2e4ef]">
-        <DialogHeader className="border-b border-[#2b2e40] bg-[#232532]/60 px-6 py-4">
+      <DialogContent className="max-w-3xl gap-0 overflow-hidden border-[var(--line-accent)] bg-[var(--bg-elev)] p-0 text-[var(--text-1)]">
+        <DialogHeader className="border-b border-[var(--line)] bg-[var(--bg-surface)]/60 px-6 py-4">
           <DialogTitle className="flex items-center gap-2 text-[16px]">
-            <Rocket className="size-5 text-[#4ade80]" /> Como usar o Vocal Remover Web
+            <Rocket className="size-5 text-[var(--accent)]" /> Como usar o Vocal Remover Web
           </DialogTitle>
-          <DialogDescription className="text-[12.5px] text-[#8f93a8]">
+          <DialogDescription className="text-[12.5px] text-[var(--text-4)]">
             Um guia rápido do estúdio — dos primeiros passos ao karaokê com letra sincronizada.
           </DialogDescription>
         </DialogHeader>
 
         <div className="grid sm:grid-cols-[200px_1fr]">
           {/* navegação */}
-          <nav aria-label="Seções do tutorial" className="border-b border-[#2b2e40] p-3 sm:border-b-0 sm:border-r">
+          <nav aria-label="Seções do tutorial" className="border-b border-[var(--line)] p-3 sm:border-b-0 sm:border-r">
             <div className="flex gap-1.5 overflow-x-auto pb-1 sm:flex-col sm:overflow-visible sm:pb-0">
               {SECTIONS.map((s) => {
                 const activeHere = s.id === active;
@@ -135,8 +134,8 @@ export function TutorialModal({ open, onOpenChange }: { open: boolean; onOpenCha
                     aria-current={activeHere ? 'page' : undefined}
                     className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-[12.5px] font-medium transition-all sm:w-full ${
                       activeHere
-                        ? 'bg-[#4ade80]/12 text-[#4ade80] shadow-[inset_0_0_0_1px_rgba(74,222,128,0.35)]'
-                        : 'text-[#8f93a8] hover:bg-[#262939] hover:text-[#e2e4ef]'
+                        ? 'bg-[var(--accent)]/12 text-[var(--accent)] shadow-[inset_0_0_0_1px_rgba(74,222,128,0.35)]'
+                        : 'text-[var(--text-4)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]'
                     }`}
                   >
                     <s.icon className="size-4 shrink-0" />
@@ -149,10 +148,12 @@ export function TutorialModal({ open, onOpenChange }: { open: boolean; onOpenCha
 
           {/* conteúdo */}
           <div className="min-w-0">
-            <ScrollArea className="max-h-[52vh] sm:max-h-[56vh]">
+            {/* scroll nativo (em vez de ScrollArea): garante que TODOS os cards
+                permaneçam acessíveis em qualquer altura de viewport */}
+            <div className="max-h-[56vh] overflow-y-auto sm:max-h-[62vh]">
               <div key={section.id} className="reveal is-visible px-5 py-4">
-                <h3 className="text-[15px] font-bold text-white">{section.title}</h3>
-                <p className="mt-1 text-[12.5px] leading-relaxed text-[#8f93a8]">{section.intro}</p>
+                <h3 className="text-[15px] font-bold text-[var(--text-1)]">{section.title}</h3>
+                <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-4)]">{section.intro}</p>
 
                 <div className="mt-4 space-y-2.5">
                   {section.steps.map((st) => {
@@ -162,25 +163,25 @@ export function TutorialModal({ open, onOpenChange }: { open: boolean; onOpenCha
                     return (
                       <div
                         key={st.title}
-                        className={`rounded-lg border p-3 transition-colors hover:border-[#4ade80]/30 ${
+                        className={`rounded-lg border p-3 transition-colors hover:border-[var(--accent)]/30 ${
                           isTip
-                            ? 'border-[#4ade80]/25 bg-[#4ade80]/[0.06]'
+                            ? 'border-[var(--accent)]/25 bg-[var(--accent)]/[0.06]'
                             : isWarn
-                              ? 'border-[#fbbf24]/25 bg-[#fbbf24]/[0.05]'
-                              : 'border-[#313548] bg-[#232532]'
+                              ? 'border-[var(--warn)]/25 bg-[var(--warn)]/[0.05]'
+                              : 'border-[var(--line-strong)] bg-[var(--bg-surface)]'
                         }`}
                       >
-                        <h4 className={`flex items-center gap-1.5 text-[13px] font-bold ${isWarn ? 'text-[#fbbf24]' : 'text-[#e2e4ef]'}`}>
-                          {Icon && <Icon className={`size-4 ${isTip ? 'text-[#4ade80]' : isWarn ? 'text-[#fbbf24]' : 'text-[#4ade80]'}`} />}
+                        <h4 className={`flex items-center gap-1.5 text-[13px] font-bold ${isWarn ? 'text-[var(--warn)]' : 'text-[var(--text-1)]'}`}>
+                          {Icon && <Icon className={`size-4 ${isTip ? 'text-[var(--accent)]' : isWarn ? 'text-[var(--warn)]' : 'text-[var(--accent)]'}`} />}
                           {st.title}
                         </h4>
-                        <p className="mt-1 text-[12.5px] leading-relaxed text-[#a5a9bd]">{st.text}</p>
+                        <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-3)]">{st.text}</p>
                       </div>
                     );
                   })}
                 </div>
               </div>
-            </ScrollArea>
+            </div>
           </div>
         </div>
       </DialogContent>

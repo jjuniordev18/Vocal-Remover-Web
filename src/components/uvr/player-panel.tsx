@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useStudio } from '@/lib/studio-store';
+import { useStudio, APP_BUILD } from '@/lib/studio-store';
 import type { FileItem, VariantKey } from '@/lib/types';
 import { VARIANT_COLORS, VARIANT_LABELS, fmtTime } from '@/lib/types';
 import { encodeWavBlob } from '@/lib/audio/decode';
@@ -9,6 +9,7 @@ import { encodeMp3Blob } from '@/lib/audio/mp3';
 import { dspKaraoke } from '@/lib/audio/dsp';
 import { pitchShift, timeStretch, resampleSpeed } from '@/lib/audio/pitch';
 import { saveBlob } from '@/lib/save';
+import { buildProject } from '@/lib/project';
 import type { LyricDoc } from '@/lib/lyrics';
 import { activeLineIndex, toLrc } from '@/lib/lyrics';
 import { Waveform, usePeaks } from './waveform';
@@ -20,7 +21,7 @@ import { Slider } from '@/components/ui/slider';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
-  Play, Pause, Square, Download, FileArchive, Volume2, VolumeX, Headphones, FlipHorizontal2, Gauge, Save, Waves, Captions,
+  Play, Pause, Square, Download, FileArchive, Volume2, VolumeX, Headphones, FlipHorizontal2, Gauge, Save, Waves, Captions, ArrowLeftRight, FolderOutput,
 } from 'lucide-react';
 
 // ------------------------------------------------------------------ utils
@@ -55,6 +56,29 @@ export function PlayerPanel() {
   const [speed, setSpeed] = useState(100);
   const [speedPreserve, setSpeedPreserve] = useState(true);
   const [zipping, setZipping] = useState(false);
+
+  // Comparação A/B: segurar o botão troca temporariamente para o Original;
+  // soltar volta para a variante que estava tocando.
+  const [abHold, setAbHold] = useState(false);
+  const prevModeRef = useRef<VariantKey | 'mixer' | null>(null);
+
+  const abDown = () => {
+    if (!file || file.status !== 'concluido' || mode === 'original') return;
+    prevModeRef.current = mode;
+    setAbHold(true);
+    setMode('original');
+    if (playing) startPlayback(position);
+  };
+  const abUp = () => {
+    if (!abHold) return;
+    setAbHold(false);
+    const back = prevModeRef.current;
+    prevModeRef.current = null;
+    if (back && back !== 'original') {
+      setMode(back);
+      if (playing) startPlayback(position);
+    }
+  };
 
   const ctxRef = useRef<AudioContext | null>(null);
   const sourcesRef = useRef<AudioBufferSourceNode[]>([]);
@@ -269,6 +293,14 @@ export function PlayerPanel() {
     }
   };
 
+  /** Exporta o "projeto" (.json): ajustes + letra sincronizada + metadados. */
+  const downloadProject = async (f: FileItem) => {
+    const proj = buildProject({ version: APP_BUILD, file: f, settings, lyrics: lyricsMap[f.id] });
+    const blob = new Blob([JSON.stringify(proj, null, 2)], { type: 'application/json' });
+    await saveBlob(blob, `${baseName(f.name)}.vrwproj.json`);
+    addLog(`Projeto exportado: "${baseName(f.name)}.vrwproj.json" (ajustes${proj.lyrics ? ' + letra' : ''}). Reimporte na fila para reaplicar.`, 'ok');
+  };
+
   // ---------------------------------------------------------------- render helpers
 
   const peaks = usePeaks(activeData, `${fileId}:${mode}:${file?.karaokeCachedAt ?? ''}`);
@@ -333,10 +365,10 @@ export function PlayerPanel() {
 
   if (!file) {
     return (
-      <div className="flex h-full min-h-64 flex-col items-center justify-center rounded-lg border border-[#313548] bg-[#232532] p-8 text-center">
-        <Waves className="mb-3 size-10 text-[#3d415a]" />
-        <p className="text-[14px] text-[#8f93a8]">Selecione um arquivo na fila para ouvir e baixar os stems.</p>
-        <p className="mt-1 text-[12px] text-[#5b5f75]">Depois de processar, troque entre Original / Vozes / Instrumental ao vivo.</p>
+      <div className="flex h-full min-h-64 flex-col items-center justify-center rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)] p-8 text-center">
+        <Waves className="mb-3 size-10 text-[var(--line-accent)]" />
+        <p className="text-[14px] text-[var(--text-4)]">Selecione um arquivo na fila para ouvir e baixar os stems.</p>
+        <p className="mt-1 text-[12px] text-[var(--text-6)]">Depois de processar, troque entre Original / Vozes / Instrumental ao vivo.</p>
       </div>
     );
   }
@@ -344,19 +376,19 @@ export function PlayerPanel() {
   const done = file.status === 'concluido';
 
   return (
-    <div className="rounded-lg border border-[#313548] bg-[#232532]">
+    <div className="rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)]">
       <Tabs defaultValue="player" className="gap-0">
-        <div className="flex items-center justify-between border-b border-[#313548] px-3 pt-2">
+        <div className="flex items-center justify-between border-b border-[var(--line-strong)] px-3 pt-2">
           <TabsList className="h-8 bg-transparent p-0">
-            <TabsTrigger value="player" className="h-8 data-[state=active]:bg-[#2f3247] data-[state=active]:text-white text-[#8f93a8] text-[12px]">Player</TabsTrigger>
-            <TabsTrigger value="lyrics" className="h-8 data-[state=active]:bg-[#2f3247] data-[state=active]:text-white text-[#8f93a8] text-[12px]">
+            <TabsTrigger value="player" className="h-8 data-[state=active]:bg-[var(--bg-active)] data-[state=active]:text-[var(--text-1)] text-[var(--text-4)] text-[12px]">Player</TabsTrigger>
+            <TabsTrigger value="lyrics" className="h-8 data-[state=active]:bg-[var(--bg-active)] data-[state=active]:text-[var(--text-1)] text-[var(--text-4)] text-[12px]">
               <Captions className="mr-1 inline size-3.5" /> Legendas{lyricDoc ? ' ●' : ''}
             </TabsTrigger>
-            <TabsTrigger value="spec" className="h-8 data-[state=active]:bg-[#2f3247] data-[state=active]:text-white text-[#8f93a8] text-[12px]">Espectrograma</TabsTrigger>
-            <TabsTrigger value="tools" className="h-8 data-[state=active]:bg-[#2f3247] data-[state=active]:text-white text-[#8f93a8] text-[12px]">Ferramentas</TabsTrigger>
-            <TabsTrigger value="log" className="h-8 data-[state=active]:bg-[#2f3247] data-[state=active]:text-white text-[#8f93a8] text-[12px]">Log</TabsTrigger>
+            <TabsTrigger value="spec" className="h-8 data-[state=active]:bg-[var(--bg-active)] data-[state=active]:text-[var(--text-1)] text-[var(--text-4)] text-[12px]">Espectrograma</TabsTrigger>
+            <TabsTrigger value="tools" className="h-8 data-[state=active]:bg-[var(--bg-active)] data-[state=active]:text-[var(--text-1)] text-[var(--text-4)] text-[12px]">Ferramentas</TabsTrigger>
+            <TabsTrigger value="log" className="h-8 data-[state=active]:bg-[var(--bg-active)] data-[state=active]:text-[var(--text-1)] text-[var(--text-4)] text-[12px]">Log</TabsTrigger>
           </TabsList>
-          <span className="hidden truncate pb-2 text-[12px] text-[#6c7089] sm:block" title={file.name}>{file.name}</span>
+          <span className="hidden truncate pb-2 text-[12px] text-[var(--text-5)] sm:block" title={file.name}>{file.name}</span>
         </div>
 
         {/* ------------------------------------------------ PLAYER */}
@@ -365,14 +397,14 @@ export function PlayerPanel() {
           <div className="flex flex-wrap gap-1.5">
             {abButtons.map((v) => {
               const active = mode === v;
-              const color = v === 'mixer' ? '#4ade80' : VARIANT_COLORS[v as VariantKey];
+              const color = v === 'mixer' ? 'var(--accent)' : VARIANT_COLORS[v as VariantKey];
               return (
                 <button
                   key={v}
                   type="button"
                   onClick={() => switchMode(v)}
                   disabled={!done && v !== 'original'}
-                  className={`rounded-md border px-2.5 py-1 text-[12px] font-medium transition disabled:opacity-40 ${active ? 'border-transparent text-[#0d1117]' : 'border-[#3d415a] bg-[#1b1d29] text-[#c3c6d6] hover:bg-[#262939]'}`}
+                  className={`rounded-md border px-2.5 py-1 text-[12px] font-medium transition disabled:opacity-40 ${active ? 'border-transparent text-[var(--accent-fg)]' : 'border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[var(--text-2)] hover:bg-[var(--bg-hover)]'}`}
                   style={active ? { backgroundColor: color } : undefined}
                 >
                   {v === 'mixer' ? 'Mixer' : VARIANT_LABELS[v as VariantKey]}
@@ -397,22 +429,40 @@ export function PlayerPanel() {
 
           {/* transporte */}
           <div className="flex items-center gap-2">
-            <Button size="icon" className="size-10 rounded-full bg-[#4ade80] text-[#0d1117] hover:bg-[#5ee894]" onClick={togglePlay} disabled={!done} aria-label={playing ? 'Pausar' : 'Tocar'}>
+            <Button size="icon" className="size-10 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]" onClick={togglePlay} disabled={!done} aria-label={playing ? 'Pausar' : 'Tocar'}>
               {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
             </Button>
-            <Button size="icon" variant="outline" className="size-9 rounded-full border-[#3d415a] text-[#c3c6d6] hover:bg-[#262939]" onClick={stopAll} disabled={!done} aria-label="Parar">
+            <Button size="icon" variant="outline" className="size-9 rounded-full border-[var(--line-accent)] text-[var(--text-2)] hover:bg-[var(--bg-hover)]" onClick={stopAll} disabled={!done} aria-label="Parar">
               <Square className="size-3.5 fill-current" />
             </Button>
-            <span className="ml-1 font-mono text-[13px] text-[#c3c6d6]">{fmtTime(position)} <span className="text-[#6c7089]">/ {fmtTime(duration)}</span></span>
+            {/* A/B: segure para ouvir o Original; solte para voltar */}
+            {done && (
+              <Button
+                size="sm"
+                variant="outline"
+                className={`h-9 select-none border px-3 text-[12px] font-bold ${abHold ? 'border-[var(--warn)] bg-[var(--warn)]/15 text-[var(--warn)]' : 'border-[var(--line-accent)] bg-transparent text-[var(--text-3)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]'} ${mode === 'original' ? 'opacity-40' : ''}`}
+                onPointerDown={abDown}
+                onPointerUp={abUp}
+                onPointerLeave={abUp}
+                onPointerCancel={abUp}
+                onContextMenu={(e) => e.preventDefault()}
+                disabled={mode === 'original'}
+                title="Segure para ouvir o Original e solte para voltar — compare em tempo real"
+                aria-label="Comparação A/B: segurar para ouvir o Original"
+              >
+                <ArrowLeftRight className={`size-3.5 ${abHold ? 'animate-pulse' : ''}`} /> A/B
+              </Button>
+            )}
+            <span className="ml-1 font-mono text-[13px] text-[var(--text-2)]">{fmtTime(position)} <span className="text-[var(--text-5)]">/ {fmtTime(duration)}</span></span>
             <div className="flex-1" />
             {mode === 'mixer' && (
-              <span className="flex items-center gap-1 text-[11px] text-[#8f93a8]"><Headphones className="size-3.5" /> mixer ao vivo</span>
+              <span className="flex items-center gap-1 text-[11px] text-[var(--text-4)]"><Headphones className="size-3.5" /> mixer ao vivo</span>
             )}
           </div>
 
           {/* mixer */}
           {mode === 'mixer' && mixerStems.length > 0 && (
-            <div className="grid grid-cols-2 gap-2 rounded-md border border-[#313548] bg-[#1b1d29] p-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 rounded-md border border-[var(--line-strong)] bg-[var(--bg-elev2)] p-3 sm:grid-cols-4">
               {mixerStems.map((v) => {
                 const isMuted = mixer.muted[v] || (mixer.solo !== null && mixer.solo !== v);
                 return (
@@ -427,7 +477,7 @@ export function PlayerPanel() {
                             setMixer(next);
                             if (playing) startPlayback(position, next); // aplica na hora
                           }}
-                          className={`rounded p-0.5 ${mixer.muted[v] ? 'text-[#f87171]' : 'text-[#6c7089] hover:text-[#c3c6d6]'}`}
+                          className={`rounded p-0.5 ${mixer.muted[v] ? 'text-[var(--danger)]' : 'text-[var(--text-5)] hover:text-[var(--text-2)]'}`}
                           aria-label={`Mudo ${VARIANT_LABELS[v]}`}
                         >
                           {mixer.muted[v] ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
@@ -439,7 +489,7 @@ export function PlayerPanel() {
                             setMixer(next);
                             if (playing) startPlayback(position, next); // aplica na hora
                           }}
-                          className={`rounded px-1 text-[10px] font-bold ${mixer.solo === v ? 'bg-[#fbbf24] text-[#0d1117]' : 'text-[#6c7089] hover:text-[#c3c6d6]'}`}
+                          className={`rounded px-1 text-[10px] font-bold ${mixer.solo === v ? 'bg-[var(--warn)] text-[var(--accent-fg)]' : 'text-[var(--text-5)] hover:text-[var(--text-2)]'}`}
                           aria-label={`Solo ${VARIANT_LABELS[v]}`}
                         >
                           S
@@ -454,28 +504,31 @@ export function PlayerPanel() {
                       disabled={isMuted}
                       onValueChange={([val]) => setMixer((m) => ({ ...m, gain: { ...m.gain, [v]: val } }))}
                       onValueCommit={() => { if (playing) startPlayback(position); }}
-                      className="[&_[role=slider]]:border-[#4ade80] [&_[role=slider]]:bg-[#4ade80]"
+                      className="[&_[role=slider]]:border-[var(--accent)] [&_[role=slider]]:bg-[var(--accent)]"
                     />
                   </div>
                 );
               })}
-              <p className="col-span-2 text-[11px] leading-snug text-[#6c7089] sm:col-span-4">Mudo, solo e volume aplicam na hora enquanto toca.</p>
+              <p className="col-span-2 text-[11px] leading-snug text-[var(--text-5)] sm:col-span-4">Mudo, solo e volume aplicam na hora enquanto toca.</p>
             </div>
           )}
 
           {/* downloads */}
           {done && (
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-[#2b2e40] pt-3">
-              <span className="mr-1 flex items-center text-[11px] font-bold uppercase tracking-wider text-[#8f93a8]">
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--line)] pt-3">
+              <span className="mr-1 flex items-center text-[11px] font-bold uppercase tracking-wider text-[var(--text-4)]">
                 <Save className="mr-1 size-3.5" /> Baixar ({settings.format.toUpperCase()})
               </span>
               {file.available.map((v) => (
-                <Button key={v} size="sm" variant="outline" className="h-7 border-[#3d415a] bg-[#1b1d29] px-2.5 text-[11px] text-[#c3c6d6] hover:bg-[#262939] hover:text-white" onClick={() => void downloadVariant(file, v)}>
+                <Button key={v} size="sm" variant="outline" className="h-7 border-[var(--line-accent)] bg-[var(--bg-elev2)] px-2.5 text-[11px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => void downloadVariant(file, v)}>
                   <Download className="size-3" /> {VARIANT_LABELS[v]}
                 </Button>
               ))}
-              <Button size="sm" variant="outline" className="ml-auto h-7 border-[#4ade80]/40 px-2.5 text-[11px] text-[#4ade80] hover:bg-[#4ade80]/10" onClick={() => void downloadZip(file)} disabled={zipping}>
+              <Button size="sm" variant="outline" className="ml-auto h-7 border-[var(--accent)]/40 px-2.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/10" onClick={() => void downloadZip(file)} disabled={zipping}>
                 <FileArchive className="size-3" /> {zipping ? 'Gerando…' : 'Baixar tudo (ZIP)'}
+              </Button>
+              <Button size="sm" variant="outline" className="h-7 border-[var(--line-accent)] px-2.5 text-[11px] text-[var(--text-3)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => void downloadProject(file)} title="Exporta ajustes + letra sincronizada como projeto (.json) para reaproveitar depois">
+                <FolderOutput className="size-3" /> Projeto (.json)
               </Button>
             </div>
           )}
@@ -489,12 +542,12 @@ export function PlayerPanel() {
         {/* ------------------------------------------------ ESPECTROGRAMA */}
         <TabsContent value="spec" className="mt-0 space-y-3 p-3">
           <div className="flex items-center gap-2">
-            <span className="text-[12px] text-[#8f93a8]">Variante:</span>
+            <span className="text-[12px] text-[var(--text-4)]">Variante:</span>
             <Select value={specVariant} onValueChange={(v) => setSpecVariant(v as VariantKey)}>
-              <SelectTrigger className="h-8 w-44 border-[#3d415a] bg-[#1b1d29] text-[12px] text-[#d7d9e6]">
+              <SelectTrigger className="h-8 w-44 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[12px] text-[var(--text-2)]">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className="border-[#3d415a] bg-[#232532] text-[#d7d9e6]">
+              <SelectContent className="border-[var(--line-accent)] bg-[var(--bg-surface)] text-[var(--text-2)]">
                 {file.available.map((v) => (
                   <SelectItem key={v} value={v}>{VARIANT_LABELS[v]}</SelectItem>
                 ))}
@@ -506,28 +559,28 @@ export function PlayerPanel() {
 
         {/* ------------------------------------------------ FERRAMENTAS */}
         <TabsContent value="tools" className="mt-0 space-y-4 p-3">
-          <p className="text-[12px] leading-snug text-[#8f93a8]">
-            Ferramentas aplicadas sobre <strong className="text-[#d7d9e6]">{mode === 'mixer' ? 'Original' : VARIANT_LABELS[mode as VariantKey]}</strong> — o resultado vira uma nova variante “Personalizada” tocável e baixável.
+          <p className="text-[12px] leading-snug text-[var(--text-4)]">
+            Ferramentas aplicadas sobre <strong className="text-[var(--text-2)]">{mode === 'mixer' ? 'Original' : VARIANT_LABELS[mode as VariantKey]}</strong> — o resultado vira uma nova variante “Personalizada” tocável e baixável.
           </p>
           <div>
-            <div className="mb-1 flex items-center justify-between text-[12px] text-[#8f93a8]">
+            <div className="mb-1 flex items-center justify-between text-[12px] text-[var(--text-4)]">
               <span className="flex items-center gap-1"><FlipHorizontal2 className="size-3.5" /> Alterar Tom (Pitch Shift)</span>
-              <span className="font-mono text-[#d7d9e6]">{pitch > 0 ? '+' : ''}{pitch} semitons</span>
+              <span className="font-mono text-[var(--text-2)]">{pitch > 0 ? '+' : ''}{pitch} semitons</span>
             </div>
-            <Slider value={[pitch]} min={-12} max={12} step={1} onValueChange={([v]) => setPitch(v)} className="py-1 [&_[role=slider]]:border-[#4ade80] [&_[role=slider]]:bg-[#4ade80]" />
+            <Slider value={[pitch]} min={-12} max={12} step={1} onValueChange={([v]) => setPitch(v)} className="py-1 [&_[role=slider]]:border-[var(--accent)] [&_[role=slider]]:bg-[var(--accent)]" />
           </div>
           <div>
-            <div className="mb-1 flex items-center justify-between text-[12px] text-[#8f93a8]">
+            <div className="mb-1 flex items-center justify-between text-[12px] text-[var(--text-4)]">
               <span className="flex items-center gap-1"><Gauge className="size-3.5" /> Velocidade (Time Stretch)</span>
-              <span className="font-mono text-[#d7d9e6]">{speed}%</span>
+              <span className="font-mono text-[var(--text-2)]">{speed}%</span>
             </div>
-            <Slider value={[speed]} min={50} max={150} step={5} onValueChange={([v]) => setSpeed(v)} className="py-1 [&_[role=slider]]:border-[#4ade80] [&_[role=slider]]:bg-[#4ade80]" />
-            <label className="mt-2 flex w-fit items-center gap-2 text-[12px] text-[#c3c6d6]">
-              <input type="checkbox" checked={speedPreserve} onChange={(e) => setSpeedPreserve(e.target.checked)} className="accent-[#4ade80]" />
+            <Slider value={[speed]} min={50} max={150} step={5} onValueChange={([v]) => setSpeed(v)} className="py-1 [&_[role=slider]]:border-[var(--accent)] [&_[role=slider]]:bg-[var(--accent)]" />
+            <label className="mt-2 flex w-fit items-center gap-2 text-[12px] text-[var(--text-2)]">
+              <input type="checkbox" checked={speedPreserve} onChange={(e) => setSpeedPreserve(e.target.checked)} className="accent-[var(--accent)]" />
               preservar o tom (phase-vocoder aproximado)
             </label>
           </div>
-          <Button className="h-9 bg-[#4ade80] font-bold text-[#0d1117] hover:bg-[#5ee894]" onClick={applyTools} disabled={!done || (pitch === 0 && speed === 100)}>
+          <Button className="h-9 bg-[var(--accent)] font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]" onClick={applyTools} disabled={!done || (pitch === 0 && speed === 100)}>
             Aplicar ferramentas
           </Button>
         </TabsContent>
@@ -560,7 +613,7 @@ function KaraokeOverlay({ doc, position }: { doc: LyricDoc; position: number }) 
   const next = idx + 1 < doc.lines.length ? doc.lines[idx + 1] : null;
 
   const container =
-    'flex min-h-14 flex-col items-center justify-center rounded-md border border-[#313548] bg-[#14151f] px-3 py-2 text-center';
+    'flex min-h-14 flex-col items-center justify-center rounded-md border border-[var(--line-strong)] bg-[var(--bg-deep)] px-3 py-2 text-center';
 
   // ---- karaokê palavra a palavra
   const words = cur?.words;
@@ -575,9 +628,9 @@ function KaraokeOverlay({ doc, position }: { doc: LyricDoc; position: number }) 
             const pct = Math.max(0, Math.min(1, (tEff - wStart) / (wEnd - wStart)));
             const fill =
               pct >= 1
-                ? { color: '#ffffff' }
+                ? { color: 'var(--text-1)' }
                 : {
-                    backgroundImage: `linear-gradient(90deg, #ffffff ${pct * 100}%, #63667c ${pct * 100}%)`,
+                    backgroundImage: `linear-gradient(90deg, var(--text-1) ${pct * 100}%, var(--karaoke-rest) ${pct * 100}%)`,
                     WebkitBackgroundClip: 'text',
                     backgroundClip: 'text',
                     color: 'transparent',
@@ -590,7 +643,7 @@ function KaraokeOverlay({ doc, position }: { doc: LyricDoc; position: number }) 
             );
           })}
         </p>
-        <p className="mt-0.5 min-h-4 text-[12px] text-[#4b4f66]">{next?.text ?? ''}</p>
+        <p className="mt-0.5 min-h-4 text-[12px] text-[var(--text-6)]">{next?.text ?? ''}</p>
       </div>
     );
   }
@@ -603,7 +656,7 @@ function KaraokeOverlay({ doc, position }: { doc: LyricDoc; position: number }) 
 
   const fillStyle: React.CSSProperties | undefined = cur
     ? {
-        backgroundImage: `linear-gradient(90deg, #ffffff ${pct * 100}%, #63667c ${pct * 100}%)`,
+        backgroundImage: `linear-gradient(90deg, var(--text-1) ${pct * 100}%, var(--karaoke-rest) ${pct * 100}%)`,
         WebkitBackgroundClip: 'text',
         backgroundClip: 'text',
         color: 'transparent',
@@ -612,10 +665,10 @@ function KaraokeOverlay({ doc, position }: { doc: LyricDoc; position: number }) 
 
   return (
     <div className={container} aria-live="polite" aria-label="Legenda karaokê">
-      <p className="min-h-6 text-[15px] font-semibold leading-snug" style={cur ? fillStyle : { color: '#63667c' }}>
+      <p className="min-h-6 text-[15px] font-semibold leading-snug" style={cur ? fillStyle : { color: 'var(--karaoke-rest)' }}>
         {cur?.text ?? next?.text ?? '♪'}
       </p>
-      <p className="mt-0.5 min-h-4 text-[12px] text-[#4b4f66]">{cur && next ? next.text : ''}</p>
+      <p className="mt-0.5 min-h-4 text-[12px] text-[var(--text-6)]">{cur && next ? next.text : ''}</p>
     </div>
   );
 }
@@ -623,10 +676,10 @@ function KaraokeOverlay({ doc, position }: { doc: LyricDoc; position: number }) 
 export function LogView() {
   const logs = useStudio((s) => s.logs);
   return (
-    <ScrollArea className="h-48 rounded-md border border-[#313548] bg-[#14151f] p-2 font-mono text-[11px] leading-relaxed">
+    <ScrollArea className="h-48 rounded-md border border-[var(--line-strong)] bg-[var(--bg-deep)] p-2 font-mono text-[11px] leading-relaxed">
       {logs.map((l, i) => (
-        <p key={i} className={l.level === 'error' ? 'text-[#f87171]' : l.level === 'warn' ? 'text-[#fbbf24]' : l.level === 'ok' ? 'text-[#4ade80]' : 'text-[#8f93a8]'}>
-          <span className="text-[#4b4f66]">[{l.t}]</span> {l.msg}
+        <p key={i} className={l.level === 'error' ? 'text-[var(--danger)]' : l.level === 'warn' ? 'text-[var(--warn)]' : l.level === 'ok' ? 'text-[var(--accent)]' : 'text-[var(--text-4)]'}>
+          <span className="text-[var(--text-6)]">[{l.t}]</span> {l.msg}
         </p>
       ))}
     </ScrollArea>

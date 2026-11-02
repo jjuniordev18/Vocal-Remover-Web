@@ -41,6 +41,8 @@ export interface FileItem {
   available: VariantKey[];
   engineUsed?: 'ia' | 'dsp';
   karaokeCachedAt?: number; // intensidade usada quando o karaokê foi materializado
+  /** Resíduo de voz no instrumental (% RMS central). Menor = separação melhor. */
+  vocalResidualPct?: number;
 }
 
 export interface Settings {

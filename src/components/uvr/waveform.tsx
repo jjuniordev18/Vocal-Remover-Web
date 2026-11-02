@@ -70,7 +70,7 @@ export function Waveform({ peaks, originalPeaks, variant, duration, position, on
         ctx.fillRect(x, mid - mx * (height / 2 - 6), 1, h);
       }
     } else {
-      ctx.fillStyle = '#5b5f75';
+      ctx.fillStyle = 'var(--text-6)';
       ctx.font = '12px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('Sem waveform para esta variante', w / 2, mid);
@@ -79,7 +79,7 @@ export function Waveform({ peaks, originalPeaks, variant, duration, position, on
     // playhead
     if (duration > 0) {
       const px = (position / duration) * w;
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = 'var(--text-1)';
       ctx.fillRect(px - 0.5, 0, 1.5, height);
       ctx.fillStyle = 'rgba(255,255,255,0.08)';
       ctx.fillRect(0, 0, px, height);
@@ -101,7 +101,7 @@ export function Waveform({ peaks, originalPeaks, variant, duration, position, on
   return (
     <div
       ref={wrapRef}
-      className="relative w-full cursor-crosshair overflow-hidden rounded-md border border-[#313548] bg-[#161722]"
+      className="relative w-full cursor-crosshair overflow-hidden rounded-md border border-[var(--line-strong)] bg-[var(--bg-inset)]"
       style={{ height }}
       onClick={(e) => seekFromEvent(e.clientX)}
       onMouseMove={(e) => {
@@ -121,7 +121,7 @@ export function Waveform({ peaks, originalPeaks, variant, duration, position, on
       }}
     >
       <canvas ref={canvasRef} className="block h-full w-full" />
-      <span className="pointer-events-none absolute right-2 top-1.5 font-mono text-[10px] text-[#6c7089]">
+      <span className="pointer-events-none absolute right-2 top-1.5 font-mono text-[10px] text-[var(--text-5)]">
         {fmtTime(position)} / {fmtTime(duration)}
       </span>
     </div>

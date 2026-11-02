@@ -221,50 +221,50 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
 
   /** Bloco de transcrição automática (Whisper) — usado nos dois estados. */
   const transcribeBlock = transcribing ? (
-    <div className="space-y-2 rounded-md border border-[#fbbf24]/40 bg-[#fbbf24]/5 p-3">
+    <div className="space-y-2 rounded-md border border-[var(--warn)]/40 bg-[var(--warn)]/5 p-3">
       <div className="flex items-center gap-2">
-        <Loader2 className="size-4 shrink-0 animate-spin text-[#fbbf24]" />
-        <span className="min-w-0 flex-1 truncate text-[12px] text-[#d7d9e6]">{transcribe.statusText || 'Transcrevendo…'}</span>
-        <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-[11px] text-[#8f93a8] hover:text-[#f87171]" onClick={cancelTranscription}>
+        <Loader2 className="size-4 shrink-0 animate-spin text-[var(--warn)]" />
+        <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text-2)]">{transcribe.statusText || 'Transcrevendo…'}</span>
+        <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-[11px] text-[var(--text-4)] hover:text-[var(--danger)]" onClick={cancelTranscription}>
           Cancelar
         </Button>
       </div>
-      <div className="h-1.5 overflow-hidden rounded bg-[#232532]">
-        <div className="h-full bg-[#fbbf24] transition-[width] duration-300" style={{ width: `${Math.round(transcribe.pct * 100)}%` }} />
+      <div className="h-1.5 overflow-hidden rounded bg-[var(--bg-surface)]">
+        <div className="h-full bg-[var(--warn)] transition-[width] duration-300" style={{ width: `${Math.round(transcribe.pct * 100)}%` }} />
       </div>
-      <p className="text-[11px] leading-snug text-[#8f93a8]">
+      <p className="text-[11px] leading-snug text-[var(--text-4)]">
         {transcribe.stage === 'download'
           ? '1/2 · Baixando o modelo (uma única vez — fica em cache para as próximas)'
           : '2/2 · Reconhecimento de voz rodando no seu navegador'}
       </p>
     </div>
   ) : (
-    <div className="space-y-2 rounded-md border border-[#313548] bg-[#14151f] p-3">
+    <div className="space-y-2 rounded-md border border-[var(--line-strong)] bg-[var(--bg-deep)] p-3">
       <div className="flex items-start gap-2">
-        <Sparkles className="mt-0.5 size-4 shrink-0 text-[#fbbf24]" />
+        <Sparkles className="mt-0.5 size-4 shrink-0 text-[var(--warn)]" />
         <div className="min-w-0 flex-1">
-          <p className="text-[12px] font-semibold text-[#d7d9e6]">Transcrição automática (reconhecimento de voz)</p>
-          <p className="mt-0.5 text-[11px] leading-snug text-[#8f93a8]">
+          <p className="text-[12px] font-semibold text-[var(--text-2)]">Transcrição automática (reconhecimento de voz)</p>
+          <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-4)]">
             O Whisper roda 100% no seu navegador, ouve a música e gera a letra já sincronizada — com destaque
-            palavra a palavra. Usa o stem de <strong className="text-[#d7d9e6]">Vozes</strong> quando disponível.
+            palavra a palavra. Usa o stem de <strong className="text-[var(--text-2)]">Vozes</strong> quando disponível.
             {!file?.variants.vocals && file?.status !== 'concluido' && (
-              <> <span className="text-[#fbbf24]">Dica: processe o arquivo primeiro — transcrever as vozes separadas é muito mais preciso.</span></>
+              <> <span className="text-[var(--warn)]">Dica: processe o arquivo primeiro — transcrever as vozes separadas é muito mais preciso.</span></>
             )}
           </p>
-          <p className="mt-1 text-[11px] leading-snug text-[#8f93a8]">
-            Escolha o <strong className="text-[#d7d9e6]">idioma da música</strong> antes de iniciar — melhora muito a acurácia.
+          <p className="mt-1 text-[11px] leading-snug text-[var(--text-4)]">
+            Escolha o <strong className="text-[var(--text-2)]">idioma da música</strong> antes de iniciar — melhora muito a acurácia.
           </p>
         </div>
       </div>
       {txOpen && (
         <div className="grid grid-cols-2 gap-2">
           <div>
-            <p className="mb-1 text-[11px] uppercase tracking-wider text-[#6c7089]">Modelo</p>
+            <p className="mb-1 text-[11px] uppercase tracking-wider text-[var(--text-5)]">Modelo</p>
             <Select value={txModel} onValueChange={(v) => setTxModel(v as WhisperModelKey)}>
-              <SelectTrigger className="h-8 border-[#3d415a] bg-[#1b1d29] text-[12px] text-[#d7d9e6]">
+              <SelectTrigger className="h-8 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[12px] text-[var(--text-2)]">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className="border-[#3d415a] bg-[#232532] text-[#d7d9e6]">
+              <SelectContent className="border-[var(--line-accent)] bg-[var(--bg-surface)] text-[var(--text-2)]">
                 {(Object.keys(WHISPER_MODELS) as WhisperModelKey[]).map((k) => (
                   <SelectItem key={k} value={k} className="text-[12px]">
                     {WHISPER_MODELS[k].label}
@@ -274,12 +274,12 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
             </Select>
           </div>
           <div>
-            <p className="mb-1 text-[11px] uppercase tracking-wider text-[#6c7089]">Idioma</p>
+            <p className="mb-1 text-[11px] uppercase tracking-wider text-[var(--text-5)]">Idioma</p>
             <Select value={txLang} onValueChange={setTxLang}>
-              <SelectTrigger className="h-8 border-[#3d415a] bg-[#1b1d29] text-[12px] text-[#d7d9e6]">
+              <SelectTrigger className="h-8 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[12px] text-[var(--text-2)]">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className="border-[#3d415a] bg-[#232532] text-[#d7d9e6]">
+              <SelectContent className="border-[var(--line-accent)] bg-[var(--bg-surface)] text-[var(--text-2)]">
                 <SelectItem value="pt" className="text-[12px]">Português</SelectItem>
                 <SelectItem value="en" className="text-[12px]">Inglês</SelectItem>
                 <SelectItem value="es" className="text-[12px]">Espanhol</SelectItem>
@@ -295,13 +295,13 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
       <div className="flex gap-2">
         <Button
           size="sm"
-          className="h-8 bg-[#fbbf24] font-bold text-[#0d1117] hover:bg-[#fcd34d]"
+          className="h-8 bg-[var(--warn)] font-bold text-[var(--accent-fg)] hover:bg-[#fcd34d]"
           onClick={() => (txOpen ? startTranscribe() : setTxOpen(true))}
         >
           <Sparkles className="size-3.5" /> {txOpen ? 'Iniciar transcrição' : 'Transcrever letra com IA'}
         </Button>
         {txOpen && (
-          <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[#8f93a8] hover:text-white" onClick={() => setTxOpen(false)}>
+          <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[var(--text-4)] hover:text-white" onClick={() => setTxOpen(false)}>
             Cancelar
           </Button>
         )}
@@ -313,54 +313,54 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
     const done = Math.min(syncIdx, lines.length);
     return (
       <div className="space-y-3">
-        <div className="flex items-center gap-2 rounded-md border border-[#fbbf24]/40 bg-[#fbbf24]/5 px-3 py-2">
-          <Mic2 className="size-4 shrink-0 text-[#fbbf24]" />
-          <p className="text-[12px] leading-snug text-[#d7d9e6]">
-            Ouça o <strong className="text-[#fbbf24]">{syncVariant === 'original' ? 'áudio original' : syncVariant === 'karaoke' ? 'karaokê' : 'instrumental'}</strong> e aperte <kbd className="rounded border border-[#3d415a] bg-[#1b1d29] px-1 font-mono text-[10px]">Espaço</kbd> (ou o botão) no <strong>início de cada verso</strong>.
+        <div className="flex items-center gap-2 rounded-md border border-[var(--warn)]/40 bg-[var(--warn)]/5 px-3 py-2">
+          <Mic2 className="size-4 shrink-0 text-[var(--warn)]" />
+          <p className="text-[12px] leading-snug text-[var(--text-2)]">
+            Ouça o <strong className="text-[var(--warn)]">{syncVariant === 'original' ? 'áudio original' : syncVariant === 'karaoke' ? 'karaokê' : 'instrumental'}</strong> e aperte <kbd className="rounded border border-[var(--line-accent)] bg-[var(--bg-elev2)] px-1 font-mono text-[10px]">Espaço</kbd> (ou o botão) no <strong>início de cada verso</strong>.
           </p>
         </div>
 
-        <div className="rounded-md border border-[#313548] bg-[#14151f] px-3 py-4 text-center">
-          <p className="text-[11px] uppercase tracking-wider text-[#6c7089]">Linha {Math.min(syncIdx + 1, lines.length)} de {lines.length}</p>
-          <p className="mt-1 min-h-6 text-[16px] font-semibold text-[#ffffff]">
+        <div className="rounded-md border border-[var(--line-strong)] bg-[var(--bg-deep)] px-3 py-4 text-center">
+          <p className="text-[11px] uppercase tracking-wider text-[var(--text-5)]">Linha {Math.min(syncIdx + 1, lines.length)} de {lines.length}</p>
+          <p className="mt-1 min-h-6 text-[16px] font-semibold text-[var(--text-1)]">
             {syncIdx < lines.length ? lines[syncIdx].text : '✓ todas as linhas marcadas'}
           </p>
-          <p className="mt-1 font-mono text-[12px] text-[#6c7089]">tempo do toque: {fmtTime(syncPos)}</p>
+          <p className="mt-1 font-mono text-[12px] text-[var(--text-5)]">tempo do toque: {fmtTime(syncPos)}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button size="sm" className="h-8 bg-[#4ade80] font-bold text-[#0d1117] hover:bg-[#5ee894]" onClick={() => (syncPlaying ? stopSyncPlayback() : startSyncPlayback(syncPos))} disabled={syncIdx >= lines.length}>
+          <Button size="sm" className="h-8 bg-[var(--accent)] font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]" onClick={() => (syncPlaying ? stopSyncPlayback() : startSyncPlayback(syncPos))} disabled={syncIdx >= lines.length}>
             {syncPlaying ? <Pause className="size-3.5" /> : <Play className="size-3.5 fill-current" />}
             {syncPlaying ? 'Pausar' : 'Tocar'}
           </Button>
-          <Button size="sm" variant="outline" className="h-8 border-[#3d415a] bg-[#1b1d29] text-[12px] text-[#c3c6d6] hover:bg-[#262939]" onClick={() => { const p = Math.max(0, syncPos - 2); setSyncPos(p); if (syncPlaying) startSyncPlayback(p); }}>
+          <Button size="sm" variant="outline" className="h-8 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[12px] text-[var(--text-2)] hover:bg-[var(--bg-hover)]" onClick={() => { const p = Math.max(0, syncPos - 2); setSyncPos(p); if (syncPlaying) startSyncPlayback(p); }}>
             <RotateCcw className="size-3.5" /> −2 s
           </Button>
-          <Button size="sm" className="h-8 bg-[#fbbf24] font-bold text-[#0d1117] hover:bg-[#fcd34d]" onClick={stamp} disabled={syncIdx >= lines.length}>
+          <Button size="sm" className="h-8 bg-[var(--warn)] font-bold text-[var(--accent-fg)] hover:bg-[#fcd34d]" onClick={stamp} disabled={syncIdx >= lines.length}>
             <Stamp className="size-3.5" /> Marcar linha (Espaço)
           </Button>
-          <Button size="sm" variant="outline" className="h-8 border-[#3d415a] bg-[#1b1d29] text-[12px] text-[#c3c6d6] hover:bg-[#262939]" onClick={undoStamp} disabled={syncIdx === 0}>
+          <Button size="sm" variant="outline" className="h-8 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[12px] text-[var(--text-2)] hover:bg-[var(--bg-hover)]" onClick={undoStamp} disabled={syncIdx === 0}>
             <Undo2 className="size-3.5" /> Desfazer
           </Button>
-          <Button size="sm" variant="outline" className="ml-auto h-8 border-[#4ade80]/40 text-[12px] text-[#4ade80] hover:bg-[#4ade80]/10" onClick={finishSync}>
+          <Button size="sm" variant="outline" className="ml-auto h-8 border-[var(--accent)]/40 text-[12px] text-[var(--accent)] hover:bg-[var(--accent)]/10" onClick={finishSync}>
             Concluir ({done}/{lines.length})
           </Button>
-          <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[#8f93a8] hover:text-white" onClick={() => { stopSyncPlayback(); setSyncing(false); }}>
+          <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[var(--text-4)] hover:text-white" onClick={() => { stopSyncPlayback(); setSyncing(false); }}>
             <X className="size-3.5" /> Cancelar
           </Button>
         </div>
 
-        <ScrollArea className="h-40 rounded-md border border-[#313548] bg-[#14151f]">
+        <ScrollArea className="h-40 rounded-md border border-[var(--line-strong)] bg-[var(--bg-deep)]">
           <div className="p-2 font-mono text-[11px] leading-relaxed">
             {lines.map((l, i) => (
               <button
                 key={i}
                 type="button"
                 onClick={() => { setSyncIdx(i); const p = l.t >= 0 ? l.t : syncPos; setSyncPos(p); if (syncPlaying) startSyncPlayback(p); }}
-                className={`flex w-full items-baseline gap-2 rounded px-1.5 py-0.5 text-left hover:bg-[#262939] ${i === syncIdx ? 'bg-[#2f3247]' : ''}`}
+                className={`flex w-full items-baseline gap-2 rounded px-1.5 py-0.5 text-left hover:bg-[var(--bg-hover)] ${i === syncIdx ? 'bg-[var(--bg-active)]' : ''}`}
               >
-                <span className={`w-12 shrink-0 ${l.t >= 0 ? 'text-[#4ade80]' : 'text-[#6c7089]'}`}>{l.t >= 0 ? fmtTime(l.t) : '—'}</span>
-                <span className={i === syncIdx ? 'text-white' : 'text-[#c3c6d6]'}>{l.text}</span>
+                <span className={`w-12 shrink-0 ${l.t >= 0 ? 'text-[var(--accent)]' : 'text-[var(--text-5)]'}`}>{l.t >= 0 ? fmtTime(l.t) : '—'}</span>
+                <span className={i === syncIdx ? 'text-white' : 'text-[var(--text-2)]'}>{l.text}</span>
               </button>
             ))}
           </div>
@@ -372,9 +372,9 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
   if (!doc) {
     return (
       <div className="space-y-3">
-        <p className="text-[12px] leading-snug text-[#8f93a8]">
+        <p className="text-[12px] leading-snug text-[var(--text-4)]">
           Legendas karaokê: a letra rola sincronizada no Player enquanto só o áudio toca (ideal com a variante
-          Instrumental ou Karaokê). Importe um arquivo <strong className="text-[#d7d9e6]">.lrc</strong> / <strong className="text-[#d7d9e6]">.srt</strong> já com
+          Instrumental ou Karaokê). Importe um arquivo <strong className="text-[var(--text-2)]">.lrc</strong> / <strong className="text-[var(--text-2)]">.srt</strong> já com
           tempos, cole a letra e marque os tempos manualmente, ou deixe sem tempos e sincronize depois.
         </p>
         <input
@@ -389,10 +389,10 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
           }}
         />
         <div className="grid grid-cols-2 gap-2">
-          <Button variant="outline" className="h-9 border-[#3d415a] bg-[#1b1d29] text-[13px] text-[#d7d9e6] hover:bg-[#262939] hover:text-white" onClick={() => inputRef.current?.click()}>
+          <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-white" onClick={() => inputRef.current?.click()}>
             <FileUp className="size-4" /> Importar .lrc / .srt
           </Button>
-          <Button variant="outline" className="h-9 border-[#3d415a] bg-[#1b1d29] text-[13px] text-[#d7d9e6] hover:bg-[#262939] hover:text-white" onClick={() => setPasteOpen((v) => !v)}>
+          <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-white" onClick={() => setPasteOpen((v) => !v)}>
             <Type className="size-4" /> Colar letra
           </Button>
         </div>
@@ -402,13 +402,13 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
               value={pasteText}
               onChange={(e) => setPasteText(e.target.value)}
               placeholder={'Cole a letra aqui — um verso por linha.\nDica: se você colar um .lrc com tempos [00:12.34], ele já vem sincronizado.'}
-              className="min-h-40 border-[#3d415a] bg-[#14151f] font-mono text-[12px] text-[#d7d9e6] placeholder:text-[#4b4f66]"
+              className="min-h-40 border-[var(--line-accent)] bg-[var(--bg-deep)] font-mono text-[12px] text-[var(--text-2)] placeholder:text-[var(--text-6)]"
             />
             <div className="flex gap-2">
-              <Button size="sm" className="h-8 bg-[#4ade80] font-bold text-[#0d1117] hover:bg-[#5ee894]" onClick={usePasted}>
+              <Button size="sm" className="h-8 bg-[var(--accent)] font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]" onClick={usePasted}>
                 Usar esta letra
               </Button>
-              <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[#8f93a8] hover:text-white" onClick={() => setPasteOpen(false)}>
+              <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[var(--text-4)] hover:text-white" onClick={() => setPasteOpen(false)}>
                 Cancelar
               </Button>
             </div>
@@ -425,15 +425,15 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
     <div className="space-y-3">
       <div className="flex items-center gap-2">
         <Captions className="size-4 text-[#a3e635]" />
-        <span className="text-[13px] font-semibold text-[#d7d9e6]">
+        <span className="text-[13px] font-semibold text-[var(--text-2)]">
           {doc.title || 'Letra'} · {lines.length} linhas · {timed === lines.length ? 'sincronizada' : timed > 0 ? `${timed} com tempo` : 'sem tempos'}
         </span>
       </div>
 
       <div>
-        <div className="mb-1 flex items-center justify-between text-[12px] text-[#8f93a8]">
+        <div className="mb-1 flex items-center justify-between text-[12px] text-[var(--text-4)]">
           <span>Ajuste fino da sincronia (adiantar/atrasar tudo)</span>
-          <span className="font-mono text-[#d7d9e6]">{doc.offset > 0 ? '+' : ''}{doc.offset.toFixed(1)} s</span>
+          <span className="font-mono text-[var(--text-2)]">{doc.offset > 0 ? '+' : ''}{doc.offset.toFixed(1)} s</span>
         </div>
         <Slider
           value={[doc.offset]}
@@ -441,33 +441,33 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
           max={5}
           step={0.1}
           onValueChange={([v]) => saveDoc({ ...doc, offset: Math.round(v * 10) / 10 })}
-          className="py-1 [&_[role=slider]]:border-[#4ade80] [&_[role=slider]]:bg-[#4ade80]"
+          className="py-1 [&_[role=slider]]:border-[var(--accent)] [&_[role=slider]]:bg-[var(--accent)]"
         />
       </div>
 
-      <ScrollArea className="h-44 rounded-md border border-[#313548] bg-[#14151f]">
+      <ScrollArea className="h-44 rounded-md border border-[var(--line-strong)] bg-[var(--bg-deep)]">
         <div className="p-2 font-mono text-[11px] leading-relaxed">
           {lines.map((l, i) => (
             <p key={i} className="flex items-baseline gap-2 px-1.5 py-0.5">
-              <span className={`w-12 shrink-0 ${l.t >= 0 ? 'text-[#4ade80]' : 'text-[#6c7089]'}`}>{l.t >= 0 ? fmtTime(l.t + doc.offset) : '—'}</span>
-              <span className="text-[#c3c6d6]">{l.text}</span>
+              <span className={`w-12 shrink-0 ${l.t >= 0 ? 'text-[var(--accent)]' : 'text-[var(--text-5)]'}`}>{l.t >= 0 ? fmtTime(l.t + doc.offset) : '—'}</span>
+              <span className="text-[var(--text-2)]">{l.text}</span>
             </p>
           ))}
         </div>
       </ScrollArea>
 
       <div className="flex flex-wrap gap-1.5">
-        <Button size="sm" className="h-8 bg-[#fbbf24] font-bold text-[#0d1117] hover:bg-[#fcd34d]" onClick={enterSync}>
+        <Button size="sm" className="h-8 bg-[var(--warn)] font-bold text-[var(--accent-fg)] hover:bg-[#fcd34d]" onClick={enterSync}>
           <Mic2 className="size-3.5" /> Sincronizar / Re-marcar tempos
         </Button>
-        <Button size="sm" variant="outline" className="h-8 border-[#3d415a] bg-[#1b1d29] text-[12px] text-[#c3c6d6] hover:bg-[#262939]" onClick={exportLrc}>
+        <Button size="sm" variant="outline" className="h-8 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[12px] text-[var(--text-2)] hover:bg-[var(--bg-hover)]" onClick={exportLrc}>
           <Download className="size-3.5" /> Exportar .lrc
         </Button>
         {!transcribing && (
           <Button
             size="sm"
             variant="outline"
-            className="h-8 border-[#fbbf24]/40 text-[12px] text-[#fbbf24] hover:bg-[#fbbf24]/10"
+            className="h-8 border-[var(--warn)]/40 text-[12px] text-[var(--warn)] hover:bg-[var(--warn)]/10"
             onClick={() => void transcribeLyrics(fileId, { model: txModel, language: txLang || undefined })}
           >
             <Sparkles className="size-3.5" /> Transcrever novamente
@@ -476,7 +476,7 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
         <Button
           size="sm"
           variant="ghost"
-          className="ml-auto h-8 text-[12px] text-[#8f93a8] hover:text-[#f87171]"
+          className="ml-auto h-8 text-[12px] text-[var(--text-4)] hover:text-[var(--danger)]"
           onClick={() => saveDoc(null)}
         >
           <Trash2 className="size-3.5" /> Remover

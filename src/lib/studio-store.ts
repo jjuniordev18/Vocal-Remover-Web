@@ -1,6 +1,7 @@
 'use client';
 
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 import type { FileItem, Settings, StereoData, VariantKey } from '@/lib/types';
 import { DEFAULT_SETTINGS, SEPARATION_KEYS } from '@/lib/types';
 import { decodeToStereo44k, generateDemoBuffers, buffersToWavFile } from '@/lib/audio/decode';
@@ -47,7 +48,11 @@ interface StudioState {
   clearFinished: () => void;
   setOutDirName: (name: string | null) => void;
 
-  startProcessing: () => Promise<void>;
+  /** Reordena a fila movendo o arquivo `fromId` para a posição de `toId`. */
+  moveFile: (fromId: string, toId: string) => void;
+
+  /** Processa a fila inteira — ou apenas os arquivos em `ids` ("processar selecionados"). */
+  startProcessing: (ids?: string[]) => Promise<void>;
   pauseProcessing: () => void;
   cancelProcessing: () => void;
 
@@ -86,7 +91,7 @@ let transcribeCancel = false;
 
 // Marcador de build — aparece no log inicial. Se o navegador do usuário estiver
 // com bundle antigo em cache, o log não mostrará esta versão (diagnóstico rápido).
-export const APP_BUILD = 'v2.6.0';
+export const APP_BUILD = 'v1.0.0';
 
 // Debounce da re-fila automática (evita reprocessar a cada tick de um slider)
 let reprocessTimer: ReturnType<typeof setTimeout> | null = null;
@@ -173,7 +178,9 @@ function maybeAutoStart(): void {
   void st.startProcessing();
 }
 
-export const useStudio = create<StudioState>((set, get) => ({
+export const useStudio = create<StudioState>()(
+  persist(
+    (set, get) => ({
   settings: { ...DEFAULT_SETTINGS },
   files: [],
   selectedFileId: null,
@@ -312,6 +319,18 @@ export const useStudio = create<StudioState>((set, get) => ({
     }),
 
   setOutDirName: (name) => set({ outDirName: name }),
+
+  moveFile: (fromId, toId) =>
+    set((s) => {
+      if (fromId === toId) return s;
+      const arr = [...s.files];
+      const from = arr.findIndex((f) => f.id === fromId);
+      const to = arr.findIndex((f) => f.id === toId);
+      if (from < 0 || to < 0) return s;
+      const [moved] = arr.splice(from, 1);
+      arr.splice(to, 0, moved);
+      return { files: arr };
+    }),
 
   pauseProcessing: () => {
     ctrl.pause = true;
@@ -502,12 +521,14 @@ export const useStudio = create<StudioState>((set, get) => ({
     }
   },
 
-  startProcessing: async () => {
+  startProcessing: async (ids) => {
     const st = get();
     if (st.isProcessing) return;
 
+    const scopeIds = ids && ids.length ? new Set(ids) : null;
+    const inScope = (f: FileItem) => !scopeIds || scopeIds.has(f.id);
     const initial = st.files.filter(
-      (f) => f.status === 'fila' || f.status === 'pausado' || (f.status === 'erro' && f.original.left.length > 0)
+      (f) => inScope(f) && (f.status === 'fila' || f.status === 'pausado' || (f.status === 'erro' && f.original.left.length > 0))
     );
     if (!initial.length) {
       st.addLog('Nenhum arquivo na fila. Adicione músicas primeiro.', 'warn');
@@ -564,6 +585,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     try {
       while (!ctrl.cancel) {
         const queue = get().files.filter((f) => {
+          if (!inScope(f)) return false;
           if (f.status === 'fila' || f.status === 'pausado') return true;
           return firstPass && f.status === 'erro' && f.original.left.length > 0;
         });
@@ -634,7 +656,15 @@ export const useStudio = create<StudioState>((set, get) => ({
       }
     }
   },
-}));
+    }),
+    {
+      // Persiste apenas as preferências (nunca o áudio — buffers são voláteis).
+      name: 'vrw-settings-v1',
+      partialize: (s) => ({ settings: s.settings }) as unknown as StudioState,
+      skipHydration: true, // rehidratado manualmente após o mount (evita mismatch SSR)
+    }
+  )
+);
 
 // ------------------------------------------------------------------
 
@@ -811,6 +841,30 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
   if (finalVariants.other) finalAvail.push('other');
   if (settings.karaoke && finalVariants.vocals) finalAvail.push('karaoke'); // derivado sob demanda
 
+  // Métrica de qualidade: resíduo de voz no instrumental — energia RMS do canal
+  // central do instrumental relativa à da mix. A voz mora no centro (mid);
+  // quanto menos energia central sobrou no instrumental, melhor a separação.
+  let vocalResidual: number | undefined;
+  if (finalVariants.instrumental) {
+    vocalResidual = vocalResidualPct(src, finalVariants.instrumental);
+    const cls =
+      vocalResidual < 4 ? 'Excelente' : vocalResidual < 10 ? 'Bom' : vocalResidual < 20 ? 'Razoável' : 'Alto';
+    const tip =
+      vocalResidual >= 20
+        ? settings.engine === 'dsp'
+          ? ' — sugestão: use o motor IA (Demucs)'
+          : ' — sugestão: aumente Overlap e/ou Shifts'
+        : vocalResidual >= 10
+          ? settings.engine === 'dsp'
+            ? ' — considere o motor IA para mais limpeza'
+            : ' — considere aumentar Overlap/Shifts'
+          : '';
+    get().addLog(
+      `Qualidade: resíduo de voz no instrumental ≈ ${vocalResidual.toFixed(1)}% (${cls})${tip}.`,
+      vocalResidual >= 20 ? 'warn' : 'ok'
+    );
+  }
+
   update({
     status: 'concluido',
     progress: 1,
@@ -819,6 +873,7 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
     variants: { ...file.variants, ...finalVariants },
     available: finalAvail,
     engineUsed: settings.engine,
+    vocalResidualPct: vocalResidual,
     // se o corte do Modo Amostra foi aplicado, substitui o "original" tocável
   });
 
@@ -831,6 +886,25 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
     `"${file.name}" concluído (${settings.engine === 'ia' ? 'IA · Demucs' : 'DSP'}${settings.ensemble ? ' + ensemble' : ''}) — ${finalAvail.length} variantes.`,
     'ok'
   );
+}
+
+/**
+ * Resíduo de voz no instrumental (%): √(energia central do instrumental /
+ * energia central da mix) × 100, amostrado. 0% = toda a voz saiu.
+ */
+function vocalResidualPct(original: StereoData, instrumental: StereoData): number {
+  const n = Math.min(original.left.length, instrumental.left.length);
+  const step = Math.max(1, Math.floor(n / 400000));
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < n; i += step) {
+    const om = (original.left[i] + original.right[i]) / 2;
+    const im = (instrumental.left[i] + instrumental.right[i]) / 2;
+    num += im * im;
+    den += om * om;
+  }
+  if (den <= 1e-12) return 0;
+  return Math.sqrt(num / den) * 100;
 }
 
 /** Correlação Pearson L×R (amostrada) — perto de 1 = mixagem quase mono. */

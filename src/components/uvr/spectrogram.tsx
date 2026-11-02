@@ -140,7 +140,7 @@ export function Spectrogram({ data, height = 220 }: { data: StereoData | null; h
   }, [data, w, height]);
 
   return (
-    <div ref={wrapRef} className="relative w-full overflow-hidden rounded-md border border-[#313548] bg-[#0b0c14]" style={{ height }}>
+    <div ref={wrapRef} className="relative w-full overflow-hidden rounded-md border border-[var(--line-strong)] bg-[#0b0c14]" style={{ height }}>
       <canvas ref={canvasRef} className="block h-full w-full" />
       {data && progress < 1 && (
         <div className="absolute bottom-2 left-2 rounded bg-black/60 px-2 py-0.5 text-[10px] text-white">
@@ -148,7 +148,7 @@ export function Spectrogram({ data, height = 220 }: { data: StereoData | null; h
         </div>
       )}
       {!data && (
-        <div className="flex h-full items-center justify-center text-[13px] text-[#5b5f75]">
+        <div className="flex h-full items-center justify-center text-[13px] text-[var(--text-6)]">
           Nenhuma variante selecionada
         </div>
       )}
