@@ -17,6 +17,42 @@ import {
 import { AudioLines, Download, GraduationCap, Info, UploadCloud, ShieldCheck, Cpu, Mic2 } from 'lucide-react';
 import { PwaRegister } from '@/components/uvr/pwa-register';
 
+/** Barra de progresso de leitura no rodapé do header (estilo ScrollTrigger). */
+function ScrollProgress() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const el = ref.current;
+      if (!el) return;
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      const p = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+      el.style.transform = `scaleX(${p.toFixed(4)})`;
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, []);
+  return (
+    <div aria-hidden className="absolute inset-x-0 bottom-0 h-[2px] overflow-hidden">
+      <div
+        ref={ref}
+        className="h-full w-full origin-left bg-gradient-to-r from-[var(--accent)] via-[#2dd4bf] to-[var(--accent)]"
+        style={{ transform: 'scaleX(0)' }}
+      />
+    </div>
+  );
+}
+
 export default function Home() {
   const addFiles = useStudio((s) => s.addFiles);
   const addLog = useStudio((s) => s.addLog);
@@ -72,7 +108,7 @@ export default function Home() {
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:gap-3">
           <AudioLines className="size-6 shrink-0 text-[var(--accent)]" />
           <div className="flex min-w-0 items-baseline gap-2">
-            <span className="truncate text-[13px] font-black uppercase tracking-wide text-white sm:text-[15px]">Vocal Remover Web</span>
+            <span className="truncate text-[13px] font-black uppercase tracking-wide text-[var(--text-1)] sm:text-[15px]">Vocal Remover Web</span>
             <span className="hidden shrink-0 rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--text-4)] sm:inline-block">{APP_BUILD}</span>
           </div>
           <div className="flex-1" />
@@ -87,7 +123,7 @@ export default function Home() {
           <Button
             size="sm"
             variant="outline"
-            className="h-8 w-8 shrink-0 border-[var(--line-accent)] bg-transparent p-0 text-[var(--text-2)] hover:bg-[var(--bg-surface)] hover:text-white sm:w-auto sm:px-3"
+            className="h-8 w-8 shrink-0 border-[var(--line-accent)] bg-transparent p-0 text-[var(--text-2)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-1)] sm:w-auto sm:px-3"
             onClick={() => setDownloadsOpen(true)}
             aria-label="Central de Downloads"
           >
@@ -95,18 +131,19 @@ export default function Home() {
             <span className="hidden text-[12px] sm:inline">Central de Downloads</span>
           </Button>
           <ThemeToggle />
-          <Button size="icon" variant="ghost" className="size-8 shrink-0 text-[var(--text-4)] hover:bg-[var(--bg-surface)] hover:text-white" onClick={() => setAboutOpen(true)} aria-label="Sobre o projeto">
+          <Button size="icon" variant="ghost" className="size-8 shrink-0 text-[var(--text-4)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-1)]" onClick={() => setAboutOpen(true)} aria-label="Sobre o projeto">
             <Info className="size-4" />
           </Button>
         </div>
+        <ScrollProgress />
       </header>
 
       <main className="flex-1">
-        <LandingHero onOpenTutorial={() => setTutorialOpen(true)} />
+        <LandingHero />
 
         {/* APP */}
         <section id="app" className="mx-auto w-full max-w-6xl scroll-mt-16 px-4 py-8">
-          <h2 className="mb-4 text-[18px] font-bold text-white">
+          <h2 className="mb-4 text-[18px] font-bold text-[var(--text-1)]">
             Estúdio de separação <span className="text-[var(--accent)]">·</span> <span className="text-[13px] font-normal text-[var(--text-4)]">tudo processado localmente no seu dispositivo</span>
           </h2>
 
@@ -157,7 +194,7 @@ export default function Home() {
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)]/80 backdrop-blur-sm">
           <div className="flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[var(--bg-elev)]/90 px-14 py-10">
             <UploadCloud className="size-12 text-[var(--accent)]" />
-            <p className="text-[16px] font-bold text-white">Solte as músicas para adicionar à fila</p>
+            <p className="text-[16px] font-bold text-[var(--text-1)]">Solte as músicas para adicionar à fila</p>
             <p className="text-[12px] text-[var(--text-4)]">MP3 · WAV · FLAC · OGG · M4A</p>
           </div>
         </div>

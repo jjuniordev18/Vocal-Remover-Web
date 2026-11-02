@@ -301,7 +301,7 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
           <Sparkles className="size-3.5" /> {txOpen ? 'Iniciar transcrição' : 'Transcrever letra com IA'}
         </Button>
         {txOpen && (
-          <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[var(--text-4)] hover:text-white" onClick={() => setTxOpen(false)}>
+          <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[var(--text-4)] hover:text-[var(--text-1)]" onClick={() => setTxOpen(false)}>
             Cancelar
           </Button>
         )}
@@ -345,7 +345,7 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
           <Button size="sm" variant="outline" className="ml-auto h-8 border-[var(--accent)]/40 text-[12px] text-[var(--accent)] hover:bg-[var(--accent)]/10" onClick={finishSync}>
             Concluir ({done}/{lines.length})
           </Button>
-          <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[var(--text-4)] hover:text-white" onClick={() => { stopSyncPlayback(); setSyncing(false); }}>
+          <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[var(--text-4)] hover:text-[var(--text-1)]" onClick={() => { stopSyncPlayback(); setSyncing(false); }}>
             <X className="size-3.5" /> Cancelar
           </Button>
         </div>
@@ -360,7 +360,7 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
                 className={`flex w-full items-baseline gap-2 rounded px-1.5 py-0.5 text-left hover:bg-[var(--bg-hover)] ${i === syncIdx ? 'bg-[var(--bg-active)]' : ''}`}
               >
                 <span className={`w-12 shrink-0 ${l.t >= 0 ? 'text-[var(--accent)]' : 'text-[var(--text-5)]'}`}>{l.t >= 0 ? fmtTime(l.t) : '—'}</span>
-                <span className={i === syncIdx ? 'text-white' : 'text-[var(--text-2)]'}>{l.text}</span>
+                <span className={i === syncIdx ? 'text-[var(--text-1)] font-bold' : 'text-[var(--text-2)]'}>{l.text}</span>
               </button>
             ))}
           </div>
@@ -389,10 +389,10 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
           }}
         />
         <div className="grid grid-cols-2 gap-2">
-          <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-white" onClick={() => inputRef.current?.click()}>
+          <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => inputRef.current?.click()}>
             <FileUp className="size-4" /> Importar .lrc / .srt
           </Button>
-          <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-white" onClick={() => setPasteOpen((v) => !v)}>
+          <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => setPasteOpen((v) => !v)}>
             <Type className="size-4" /> Colar letra
           </Button>
         </div>
@@ -408,7 +408,7 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
               <Button size="sm" className="h-8 bg-[var(--accent)] font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]" onClick={usePasted}>
                 Usar esta letra
               </Button>
-              <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[var(--text-4)] hover:text-white" onClick={() => setPasteOpen(false)}>
+              <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[var(--text-4)] hover:text-[var(--text-1)]" onClick={() => setPasteOpen(false)}>
                 Cancelar
               </Button>
             </div>

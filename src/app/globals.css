@@ -44,38 +44,39 @@
 }
 
 :root {
+  /* Tokens shadcn no claro: sálvia suave, sem branco puro (evita ofuscar) */
   --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
+  --background: oklch(0.957 0.008 130);
+  --foreground: oklch(0.235 0.012 130);
+  --card: oklch(0.978 0.005 130);
+  --card-foreground: oklch(0.235 0.012 130);
+  --popover: oklch(0.978 0.005 130);
+  --popover-foreground: oklch(0.235 0.012 130);
+  --primary: oklch(0.38 0.03 148);
   --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.93 0.01 130);
+  --secondary-foreground: oklch(0.3 0.015 130);
+  --muted: oklch(0.93 0.01 130);
+  --muted-foreground: oklch(0.5 0.015 130);
+  --accent: oklch(0.93 0.015 145);
+  --accent-foreground: oklch(0.3 0.02 145);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --border: oklch(0.875 0.012 130);
+  --input: oklch(0.875 0.012 130);
+  --ring: oklch(0.7 0.02 148);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar: oklch(0.978 0.005 130);
+  --sidebar-foreground: oklch(0.235 0.012 130);
+  --sidebar-primary: oklch(0.38 0.03 148);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar-accent: oklch(0.93 0.01 130);
+  --sidebar-accent-foreground: oklch(0.3 0.015 130);
+  --sidebar-border: oklch(0.875 0.012 130);
+  --sidebar-ring: oklch(0.7 0.02 148);
 }
 
 .dark {
@@ -164,40 +165,41 @@
 }
 
 [data-theme='light'] {
-  --bg-base: #f4f5f8;
-  --bg-deep: #eceef3;
-  --bg-elev: #ffffff;
-  --bg-elev2: #f7f8fa;
-  --bg-inset: #eef0f5;
-  --bg-surface: #ffffff;
-  --bg-hover: #f0f2f6;
-  --bg-hover2: #e8ebf1;
-  --bg-active: #e4e8f0;
-  --bg-active2: #dfe4ee;
-  --line: #d9dde6;
-  --line-strong: #ccd2de;
-  --line-accent: #b9c0d0;
-  --line-hover: #9aa2b8;
-  --text-1: #181a24;
-  --text-2: #2c3040;
-  --text-3: #4a5064;
-  --text-4: #5f667c;
-  --text-5: #7b8299;
-  --text-6: #98a0b4;
+  /* Claro suavizado: tom "porcelana sálvia", nunca branco puro */
+  --bg-base: #edeee9;
+  --bg-deep: #e4e6df;
+  --bg-elev: #f7f8f4;
+  --bg-elev2: #eff0ea;
+  --bg-inset: #e7e9e2;
+  --bg-surface: #f2f3ee;
+  --bg-hover: #e8eae2;
+  --bg-hover2: #e1e4da;
+  --bg-active: #d9dcd1;
+  --bg-active2: #d2d6c9;
+  --line: #d3d6cb;
+  --line-strong: #c5c9bc;
+  --line-accent: #b2b8a8;
+  --line-hover: #97a08c;
+  --text-1: #191c16;
+  --text-2: #2a2e26;
+  --text-3: #444a3e;
+  --text-4: #565d50;
+  --text-5: #717869;
+  --text-6: #8d9484;
   --accent: #16a34a;
   --accent-hover: #15803d;
   --accent-fg: #ffffff;
-  --overlay: #e2e4ec;
+  --overlay: #dfe2d7;
   --warn: #b45309;
   --danger: #dc2626;
   --danger-soft: #ef4444;
-  --danger-border: #fecaca;
-  --danger-bg: #fef2f2;
-  --karaoke-rest: #b8bfcc;
-  --hero-img-o: 0.3;
-  --hero-veil: linear-gradient(180deg, rgba(244, 245, 248, 0.92) 0%, rgba(244, 245, 248, 0.86) 45%, rgba(244, 245, 248, 0.98) 100%);
-  --scroll-thumb: #c5cbd8;
-  --scroll-thumb-hover: #9aa2b8;
+  --danger-border: #e9cfcf;
+  --danger-bg: #f7efee;
+  --karaoke-rest: #a9b0a0;
+  --hero-img-o: 0.26;
+  --hero-veil: linear-gradient(180deg, rgba(237, 238, 233, 0.9) 0%, rgba(237, 238, 233, 0.84) 45%, rgba(237, 238, 233, 0.98) 100%);
+  --scroll-thumb: #c0c5b6;
+  --scroll-thumb-hover: #97a08c;
 }
 
 [data-theme='oled'] {
@@ -426,7 +428,11 @@
   .pulse-glow,
   .float-slow,
   .bar-dance,
-  .scan-line {
+  .scan-line,
+  .marquee-track,
+  .aurora,
+  .meter-bar,
+  .progress-ind::after {
     animation: none;
   }
   .reveal {
@@ -437,5 +443,116 @@
   .spot-card,
   .spot-card:hover {
     transform: none;
+  }
+  .word-rise {
+    animation: none;
+    transform: none;
+    opacity: 1;
+    filter: none;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Efeitos inspirados no GSAP (SplitText, marquee, aurora, parallax)   */
+/* ------------------------------------------------------------------ */
+
+/* SplitText: palavras sobem com blur ao carregar (wrapper clipa o texto) */
+.word-clip {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+  padding-bottom: 0.1em;
+  margin-bottom: -0.1em;
+  margin-right: 0.24em;
+}
+.word-clip:last-child {
+  margin-right: 0;
+}
+.word-rise {
+  display: inline-block;
+  transform: translateY(115%);
+  opacity: 0;
+  filter: blur(6px);
+  animation: vr-word-rise 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes vr-word-rise {
+  to {
+    transform: none;
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+/* Marquee infinito (faixa de recursos) — pausa no hover */
+.marquee-track {
+  display: flex;
+  width: max-content;
+  animation: vr-marquee 34s linear infinite;
+  will-change: transform;
+}
+.marquee:hover .marquee-track {
+  animation-play-state: paused;
+}
+@keyframes vr-marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+/* Blobs de aurora flutuando atrás do hero */
+.aurora {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(80px);
+  pointer-events: none;
+  animation: vr-aurora 16s ease-in-out infinite alternate;
+  will-change: transform;
+}
+@keyframes vr-aurora {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(48px, -36px, 0) scale(1.18);
+  }
+}
+
+/* Barras de nivel dos stems (medidor animado) */
+.meter-bar {
+  transform-origin: bottom;
+  animation: vr-eq 1.15s ease-in-out infinite alternate;
+}
+@keyframes vr-eq {
+  from {
+    transform: scaleY(0.3);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+/* Barras centradas (waveform espelhada) */
+.bar-mid {
+  transform-origin: center;
+}
+
+/* Barra de progresso indeterminada com brilho passando */
+.progress-ind {
+  position: relative;
+  overflow: hidden;
+}
+.progress-ind::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.5), transparent);
+  animation: vr-slide-x 1.5s linear infinite;
+}
+@keyframes vr-slide-x {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
   }
 }

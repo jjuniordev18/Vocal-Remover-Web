@@ -9,7 +9,7 @@ export type ThemeId = 'dark' | 'light' | 'oled' | 'emerald';
 
 export const THEMES: { id: ThemeId; label: string; icon: React.ComponentType<{ className?: string }>; swatch: string }[] = [
   { id: 'dark', label: 'Escuro', icon: Moon, swatch: 'linear-gradient(135deg, #1e1f2b, #313548)' },
-  { id: 'light', label: 'Claro', icon: Sun, swatch: 'linear-gradient(135deg, #ffffff, #ccd2de)' },
+  { id: 'light', label: 'Claro suave', icon: Sun, swatch: 'linear-gradient(135deg, #f7f8f4, #c5c9bc)' },
   { id: 'oled', label: 'OLED preto puro', icon: MonitorCog, swatch: 'linear-gradient(135deg, #000000, #21212c)' },
   { id: 'emerald', label: 'Esmeralda', icon: Trees, swatch: 'linear-gradient(135deg, #0c1411, #2f5244)' },
 ];

@@ -199,10 +199,10 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
       {/* ENTRADA */}
       <Group title="Entrada">
         <div className="grid grid-cols-2 gap-2">
-          <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-white" onClick={() => inputRef.current?.click()}>
+          <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => inputRef.current?.click()}>
             <FolderInput className="size-4" /> Selecionar Entrada
           </Button>
-          <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-white" onClick={() => void pickOutDir()} title="Escolher pasta de saída (navegadores com File System Access API)">
+          <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => void pickOutDir()} title="Escolher pasta de saída (navegadores com File System Access API)">
             <FolderOutput className="size-4" /> {s.outDirName ? `Saída: ${s.outDirName}` : 'Selecionar Saída'}
           </Button>
         </div>
@@ -246,7 +246,7 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
                 <span className="truncate">HTDemucs · ONNX</span>
                 <span className={`ml-2 text-[11px] ${s.model.status === 'pronto' ? 'text-[var(--accent)]' : 'text-[var(--text-4)]'}`}>{modelBadge}</span>
               </div>
-              <Button size="sm" variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] px-2.5 text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-white" onClick={onOpenDownloads}>
+              <Button size="sm" variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] px-2.5 text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={onOpenDownloads}>
                 <Download className="size-4" />
               </Button>
             </div>
