@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import type { FileItem, Settings, StereoData, VariantKey } from '@/lib/types';
 import { DEFAULT_SETTINGS, SEPARATION_KEYS } from '@/lib/types';
 import { decodeToStereo44k, generateDemoBuffers, buffersToWavFile } from '@/lib/audio/decode';
-import { dspKaraoke, dspSeparateAsync } from '@/lib/audio/dsp';
+import { dspKaraoke, dspSeparateAsync, dspSeparateLegacyAsync } from '@/lib/audio/dsp';
 import { postProcessAsync, sumInstrumental } from '@/lib/postprocess';
 import { separateDemucs } from '@/lib/inference/demucs';
 import { getCachedModel, downloadModel } from '@/lib/inference/model-cache';
@@ -62,7 +62,7 @@ const ctrl = { pause: false, cancel: false };
 
 // Marcador de build — aparece no log inicial. Se o navegador do usuário estiver
 // com bundle antigo em cache, o log não mostrará esta versão (diagnóstico rápido).
-export const APP_BUILD = 'v2.3.0';
+export const APP_BUILD = 'v2.4.0';
 
 // Debounce da re-fila automática (evita reprocessar a cada tick de um slider)
 let reprocessTimer: ReturnType<typeof setTimeout> | null = null;
@@ -404,7 +404,7 @@ export const useStudio = create<StudioState>((set, get) => ({
         return;
       }
     } else {
-      get().addLog('Motor selecionado: Rápido — DSP (separação por canal central, sem download).');
+      get().addLog('Motor selecionado: Rápido — DSP v3 (coerência de centro + supressão de fundo repetitivo, sem download).');
     }
 
     let done = 0;
@@ -552,11 +552,23 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
   let available: VariantKey[] = ['original'];
 
   if (settings.engine === 'dsp') {
-    // Separar em blocos com progresso real e pausa/cancelamento imediatos
-    const res = await dspSeparateAsync(src, {
-      onProgress: (p) => onProgress(0.05 + p * 0.6, 'Separando (DSP)…', null),
-      shouldStop,
-    });
+    // Motor v3: máscara espectral de coerência + REPET. Se falhar (ex.: memória
+    // baixa em celular), cai para o crossover simples em vez de abortar.
+    let res;
+    try {
+      res = await dspSeparateAsync(src, {
+        onProgress: (p) => onProgress(0.05 + p * 0.6, 'Separando (DSP)…', null),
+        shouldStop,
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg === '__CANCEL__' || msg === '__PAUSE__') throw e;
+      get().addLog(`DSP avançado falhou (${msg}) — usando separação rápida simples.`, 'warn');
+      res = await dspSeparateLegacyAsync(src, {
+        onProgress: (p) => onProgress(0.05 + p * 0.6, 'Separando (DSP simples)…', null),
+        shouldStop,
+      });
+    }
     stems = { vocals: res.vocals, instrumental: res.instrumental };
     available = ['original', 'vocals', 'instrumental'];
   } else {

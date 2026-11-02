@@ -6,6 +6,7 @@ import type { FileItem, VariantKey } from '@/lib/types';
 import { VARIANT_COLORS, VARIANT_LABELS, fmtTime } from '@/lib/types';
 import { encodeWavBlob } from '@/lib/audio/decode';
 import { encodeMp3Blob } from '@/lib/audio/mp3';
+import { dspKaraoke } from '@/lib/audio/dsp';
 import { pitchShift, timeStretch, resampleSpeed } from '@/lib/audio/pitch';
 import { saveBlob } from '@/lib/save';
 import { Waveform, usePeaks } from './waveform';
@@ -62,6 +63,11 @@ export function PlayerPanel() {
   const activeData = useMemo(() => {
     if (!file || mode === 'mixer') return null;
     if (mode === 'original') return file.original;
+    // Karaokê é puro e determinístico: deriva SEM setState durante o render
+    // (chamar ensureVariant aqui dispara warning do React).
+    if (mode === 'karaoke' && !file.variants.karaoke && file.variants.vocals) {
+      return dspKaraoke(file.original, file.variants.vocals, settings.karaokeIntensity);
+    }
     return ensureVariant(file.id, mode, settings.karaokeIntensity) ?? file.variants[mode] ?? null;
   }, [file, mode, settings.karaokeIntensity, ensureVariant]);
 
