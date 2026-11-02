@@ -192,7 +192,7 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
         <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
           <CheckRow id="onlyv" label="Apenas Vozes" checked={s.settings.onlyVocals} onChange={(v) => s.setSettings({ onlyVocals: v })} />
           <CheckRow id="onlyi" label="Apenas Instrumental" checked={s.settings.onlyInstrumental} onChange={(v) => s.setSettings({ onlyInstrumental: v })} />
-          <CheckRow id="four" label="4 Stems completos" checked={s.settings.fourStems} onChange={(v) => s.setSettings({ fourStems: v })} disabled={s.settings.engine !== 'ia'} hint="Disponível no motor IA: bateria, baixo, outros e vozes separados" />
+          <CheckRow id="four" label="4 Stems completos" checked={s.settings.fourStems} onChange={(v) => s.setSettings({ fourStems: v })} hint="IA: bateria, baixo e outros reais (Demucs) · DSP: extração heurística experimental" />
           <CheckRow id="kar" label="Modo Karaokê" checked={s.settings.karaoke} onChange={(v) => s.setSettings({ karaoke: v })} hint="Mantém a voz principal e remove os backing vocals (conteúdo lateral)" />
         </div>
         {s.settings.karaoke && (

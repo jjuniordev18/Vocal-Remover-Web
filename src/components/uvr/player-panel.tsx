@@ -9,15 +9,18 @@ import { encodeMp3Blob } from '@/lib/audio/mp3';
 import { dspKaraoke } from '@/lib/audio/dsp';
 import { pitchShift, timeStretch, resampleSpeed } from '@/lib/audio/pitch';
 import { saveBlob } from '@/lib/save';
+import type { LyricDoc } from '@/lib/lyrics';
+import { activeLineIndex, toLrc } from '@/lib/lyrics';
 import { Waveform, usePeaks } from './waveform';
 import { Spectrogram } from './spectrogram';
+import { LyricsPanel } from './lyrics-panel';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Slider } from '@/components/ui/slider';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
-  Play, Pause, Square, Download, FileArchive, Volume2, VolumeX, Headphones, FlipHorizontal2, Gauge, Save, Waves,
+  Play, Pause, Square, Download, FileArchive, Volume2, VolumeX, Headphones, FlipHorizontal2, Gauge, Save, Waves, Captions,
 } from 'lucide-react';
 
 // ------------------------------------------------------------------ utils
@@ -40,6 +43,8 @@ export function PlayerPanel() {
   const ensureVariant = useStudio((s) => s.ensureVariant);
   const setCustomVariant = useStudio((s) => s.setCustomVariant);
   const addLog = useStudio((s) => s.addLog);
+  const lyricsMap = useStudio((s) => s.lyrics);
+  const lyricDoc: LyricDoc | undefined = file ? lyricsMap[file.id] : undefined;
 
   const [mode, setMode] = useState<VariantKey | 'mixer'>('original');
   const [playing, setPlaying] = useState(false);
@@ -117,12 +122,14 @@ export function PlayerPanel() {
       if (mode === 'mixer') {
         const stems: VariantKey[] = [];
         if (f.variants.vocals) stems.push('vocals');
-        if (f.variants.drums) stems.push('drums');
-        if (f.variants.bass) stems.push('bass');
-        if (f.variants.other) stems.push('other');
-        // Sem os 4 stems (motor DSP ou IA sem "4 Stems"), o instrumental entra no mixer
-        // para permitir mudo/solo real entre Vozes ⇄ Instrumental.
-        if (f.variants.instrumental && !f.variants.drums) stems.push('instrumental');
+        // A partição Vozes/Bateria/Baixo/Outros só é real no motor IA (Demucs);
+        // no DSP os stems extras se sobrepõem — mixer fica com Vozes ⇄ Instrumental.
+        if (f.variants.drums && f.engineUsed === 'ia') stems.push('drums');
+        if (f.variants.bass && f.engineUsed === 'ia') stems.push('bass');
+        if (f.variants.other && f.engineUsed === 'ia') stems.push('other');
+        // Sem a partição real (motor DSP, ou IA sem "4 Stems"), o instrumental entra
+        // no mixer para permitir mudo/solo real entre Vozes ⇄ Instrumental.
+        if (f.variants.instrumental && !(f.variants.drums && f.engineUsed === 'ia')) stems.push('instrumental');
         return stems;
       }
       return [mode];
@@ -251,6 +258,9 @@ export function PlayerPanel() {
         }
       }
       addLog('Gerando ZIP com todos os stems…');
+      // Legenda sincronizada acompanha o pacote, se existir
+      const doc = lyricsMap[f.id];
+      if (doc && doc.lines.length) zip.file(`${baseName(f.name)}.lrc`, toLrc(doc));
       const blob = await zip.generateAsync({ type: 'blob' });
       await saveBlob(blob, `${baseName(f.name)}_stems.zip`);
       addLog('ZIP salvo.', 'ok');
@@ -276,12 +286,13 @@ export function PlayerPanel() {
     if (!file) return [];
     const stems: VariantKey[] = [];
     if (file.variants.vocals) stems.push('vocals');
-    if (file.variants.drums) stems.push('drums');
-    if (file.variants.bass) stems.push('bass');
-    if (file.variants.other) stems.push('other');
-    // Sem os 4 stems (motor DSP ou IA sem "4 Stems"), o instrumental entra no mixer
-    // para permitir mudo/solo real entre Vozes ⇄ Instrumental.
-    if (file.variants.instrumental && !file.variants.drums) stems.push('instrumental');
+    // Partição real só no motor IA (ver comentário em stemsForMode).
+    if (file.variants.drums && file.engineUsed === 'ia') stems.push('drums');
+    if (file.variants.bass && file.engineUsed === 'ia') stems.push('bass');
+    if (file.variants.other && file.engineUsed === 'ia') stems.push('other');
+    // Sem a partição real (motor DSP, ou IA sem "4 Stems"), o instrumental entra
+    // no mixer para permitir mudo/solo real entre Vozes ⇄ Instrumental.
+    if (file.variants.instrumental && !(file.variants.drums && file.engineUsed === 'ia')) stems.push('instrumental');
     return stems;
   }, [file]);
 
@@ -338,6 +349,9 @@ export function PlayerPanel() {
         <div className="flex items-center justify-between border-b border-[#313548] px-3 pt-2">
           <TabsList className="h-8 bg-transparent p-0">
             <TabsTrigger value="player" className="h-8 data-[state=active]:bg-[#2f3247] data-[state=active]:text-white text-[#8f93a8] text-[12px]">Player</TabsTrigger>
+            <TabsTrigger value="lyrics" className="h-8 data-[state=active]:bg-[#2f3247] data-[state=active]:text-white text-[#8f93a8] text-[12px]">
+              <Captions className="mr-1 inline size-3.5" /> Legendas{lyricDoc ? ' ●' : ''}
+            </TabsTrigger>
             <TabsTrigger value="spec" className="h-8 data-[state=active]:bg-[#2f3247] data-[state=active]:text-white text-[#8f93a8] text-[12px]">Espectrograma</TabsTrigger>
             <TabsTrigger value="tools" className="h-8 data-[state=active]:bg-[#2f3247] data-[state=active]:text-white text-[#8f93a8] text-[12px]">Ferramentas</TabsTrigger>
             <TabsTrigger value="log" className="h-8 data-[state=active]:bg-[#2f3247] data-[state=active]:text-white text-[#8f93a8] text-[12px]">Log</TabsTrigger>
@@ -366,6 +380,11 @@ export function PlayerPanel() {
               );
             })}
           </div>
+
+          {/* legenda karaokê ao vivo (só quando existe letra carregada) */}
+          {lyricDoc && lyricDoc.lines.length > 0 && (
+            <KaraokeOverlay doc={lyricDoc} position={position} />
+          )}
 
           <Waveform
             peaks={peaks}
@@ -462,6 +481,11 @@ export function PlayerPanel() {
           )}
         </TabsContent>
 
+        {/* ------------------------------------------------ LEGENDAS */}
+        <TabsContent value="lyrics" className="mt-0 p-3">
+          {file && <LyricsPanel fileId={file.id} />}
+        </TabsContent>
+
         {/* ------------------------------------------------ ESPECTROGRAMA */}
         <TabsContent value="spec" className="mt-0 space-y-3 p-3">
           <div className="flex items-center gap-2">
@@ -519,6 +543,45 @@ export function PlayerPanel() {
 
 function SpecData({ data }: { data: Parameters<typeof Spectrogram>[0]['data'] }) {
   return <Spectrogram data={data} />;
+}
+
+/**
+ * Legenda karaokê ao vivo: linha atual com preenchimento progressivo (estilo
+ * karaokê) + próxima linha apagada. `position` vem do transporte do player;
+ * `doc.offset` desloca a sincronia global.
+ */
+function KaraokeOverlay({ doc, position }: { doc: LyricDoc; position: number }) {
+  const tEff = position + doc.offset;
+  const idx = activeLineIndex(doc.lines, tEff);
+  const cur = idx >= 0 ? doc.lines[idx] : null;
+  const next = idx + 1 < doc.lines.length ? doc.lines[idx + 1] : null;
+
+  let pct = 1;
+  if (cur && next && next.t > cur.t) {
+    pct = Math.max(0, Math.min(1, (tEff - cur.t) / (next.t - cur.t)));
+  }
+
+  const fillStyle: React.CSSProperties | undefined = cur
+    ? {
+        backgroundImage: `linear-gradient(90deg, #ffffff ${pct * 100}%, #63667c ${pct * 100}%)`,
+        WebkitBackgroundClip: 'text',
+        backgroundClip: 'text',
+        color: 'transparent',
+      }
+    : undefined;
+
+  return (
+    <div
+      className="flex min-h-14 flex-col items-center justify-center rounded-md border border-[#313548] bg-[#14151f] px-3 py-2 text-center"
+      aria-live="polite"
+      aria-label="Legenda karaokê"
+    >
+      <p className="min-h-6 text-[15px] font-semibold leading-snug" style={cur ? fillStyle : { color: '#63667c' }}>
+        {cur?.text ?? next?.text ?? '♪'}
+      </p>
+      <p className="mt-0.5 min-h-4 text-[12px] text-[#4b4f66]">{cur && next ? next.text : ''}</p>
+    </div>
+  );
 }
 
 export function LogView() {

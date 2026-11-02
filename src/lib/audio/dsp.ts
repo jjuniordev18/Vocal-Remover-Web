@@ -555,3 +555,201 @@ export function dspKaraoke(src: StereoData, vocals: StereoData, intensityPct: nu
   }
   return { left: outL, right: Float32Array.from(outL), sampleRate: fs };
 }
+
+// ============================================================================
+// Stems extras (DSP) — HPSS (Harmonic-Percussive Source Separation)
+// ============================================================================
+
+export interface DspStemsResult {
+  drums: StereoData;
+  bass: StereoData;
+  other: StereoData;
+}
+
+export interface DspStemsOpts {
+  onProgress?: (pct: number) => void;
+  shouldStop?: () => boolean | null | 'cancel' | 'pause';
+}
+
+/** Mediana de até 17 valores (insertion sort — rápido para janelas pequenas). */
+function medianOf(buf: Float32Array, count: number): number {
+  for (let i = 1; i < count; i++) {
+    const v = buf[i];
+    let j = i - 1;
+    while (j >= 0 && buf[j] > v) {
+      buf[j + 1] = buf[j];
+      j--;
+    }
+    buf[j + 1] = v;
+  }
+  return count & 1 ? buf[count >> 1] : 0.5 * (buf[count >> 1] + buf[(count >> 1) - 1]);
+}
+
+/**
+ * Stems extras do motor DSP, por HPSS (Fitzgerald 2010):
+ *
+ * 1. STFT do canal MID (L+R)/2 → matriz de magnitudes.
+ * 2. Máscara percussiva de Wiener por bin: P²/(P²+H²), onde P = mediana ao
+ *    longo das FREQUÊNCIAS (ataques são consistentes no tempo, picos no eixo
+ *    das frequências) e H = mediana ao longo do TEMPO (notas sustentam no
+ *    tempo, picos no eixo do tempo). Bateria = original × máscara.
+ * 3. Residual harmônico = original − bateria; dividido por crossover:
+ *    Baixo = LP 150 Hz (24 dB/oct), Outros = residual − baixo (violão,
+ *    teclado, pads, metais harmônicos).
+ *
+ * Qualidade inferior ao motor IA (é heurística), mas roda localmente em
+ * segundos e dá uma noção boa de bateria/baixo para estudo e karaokê.
+ * A máscara é aplicada IGUAL em L e R (mesma técnica do motor vocal v3).
+ */
+export async function dspExtendedStemsAsync(
+  src: StereoData,
+  opts: DspStemsOpts = {},
+): Promise<DspStemsResult> {
+  const { left, right, sampleRate: fs } = src;
+  const n = left.length;
+
+  // Áudio muito curto: sem contexto temporal para as medianas.
+  if (n < 32768) throw new Error('áudio curto demais para stems extras');
+
+  const N = 4096;
+  const H = 1024; // 75% de overlap → WOLA constante (Hann² = 1,5)
+  const half = N / 2 + 1;
+  const WOLA = 2 / 3;
+
+  const M = Math.floor(n / H) + 1;
+  // Guarda de memória: a matriz de magnitudes não pode estourar a RAM
+  // (~45 M floats = 180 MB; equivale a ~8,5 min de áudio a 44,1 kHz).
+  if (M * half > 45_000_000) throw new Error('áudio longo demais para stems extras');
+
+  // ---- matriz de magnitudes do MID (passada 1)
+  const mag = new Float32Array(M * half);
+  const win = new Float32Array(N);
+  for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N);
+  const fft = new FFT(N);
+  const re = new Float32Array(N);
+  const im = new Float32Array(N);
+
+  let lastYield = performance.now();
+  const stopErr = () => new Error(opts.shouldStop?.() === 'cancel' ? '__CANCEL__' : '__PAUSE__');
+
+  for (let t = 0; t < M; t++) {
+    const st = t * H - N;
+    for (let i = 0; i < N; i++) {
+      const idx = st + i;
+      re[i] = idx >= 0 && idx < n ? (left[idx] + right[idx]) * 0.5 * win[i] : 0;
+      im[i] = 0;
+    }
+    fft.forward(re, im);
+    const row = t * half;
+    for (let k = 0; k < half; k++) mag[row + k] = Math.hypot(re[k], im[k]);
+    if ((t & 15) === 0) {
+      if (performance.now() - lastYield > 30) {
+        opts.onProgress?.((t / M) * 0.35);
+        await yieldToUi();
+        lastYield = performance.now();
+      }
+      if (opts.shouldStop?.()) throw stopErr();
+    }
+  }
+
+  // ---- máscara percussiva + síntese (passada 2)
+  const drumsL = new Float32Array(n);
+  const drumsR = new Float32Array(n);
+  const pRow = new Float32Array(half); // mediana em frequência do frame atual
+  const med = new Float32Array(17);
+  const RAD = 8; // raio das medianas (17 bins ≈ 183 Hz; 17 frames ≈ 394 ms)
+
+  for (let t = 0; t < M; t++) {
+    const st = t * H - N;
+    const row = t * half;
+
+    // Mediana em frequência (picos espectrais = percussão)
+    for (let k = 0; k < half; k++) {
+      const k0 = Math.max(0, k - RAD);
+      const k1 = Math.min(half - 1, k + RAD);
+      let c = 0;
+      for (let q = k0; q <= k1; q++) med[c++] = mag[row + q];
+      pRow[k] = medianOf(med, c);
+    }
+
+    // STFT empacotado do original: re = L, im = R (mesma técnica do motor v3)
+    for (let i = 0; i < N; i++) {
+      const idx = st + i;
+      if (idx >= 0 && idx < n) {
+        re[i] = left[idx] * win[i];
+        im[i] = right[idx] * win[i];
+      } else {
+        re[i] = 0;
+        im[i] = 0;
+      }
+    }
+    fft.forward(re, im);
+
+    for (let k = 0; k < half; k++) {
+      // Mediana no tempo (notas sustentam = harmônico)
+      const t0 = Math.max(0, t - RAD);
+      const t1 = Math.min(M - 1, t + RAD);
+      let c = 0;
+      for (let q = t0; q <= t1; q++) med[c++] = mag[q * half + k];
+      const h = medianOf(med, c);
+      const p = pRow[k];
+      // Máscara de Wiener com leve realce de contraste
+      const denom = p * p + h * h + 1e-12;
+      let m = (p * p) / denom;
+      m = Math.min(1, m * 1.15);
+      re[k] *= m;
+      im[k] *= m;
+      const mk = N - k;
+      if (mk !== k && mk > k && mk < N) {
+        re[mk] *= m;
+        im[mk] *= m;
+      }
+    }
+
+    fft.inverse(re, im);
+    for (let i = 0; i < N; i++) {
+      const idx = st + i;
+      if (idx >= 0 && idx < n) {
+        const w = win[i] * WOLA;
+        drumsL[idx] += re[i] * w;
+        drumsR[idx] += im[i] * w;
+      }
+    }
+
+    if ((t & 7) === 0) {
+      if (performance.now() - lastYield > 30) {
+        opts.onProgress?.(0.35 + (t / M) * 0.55);
+        await yieldToUi();
+        lastYield = performance.now();
+      }
+      if (opts.shouldStop?.()) throw stopErr();
+    }
+  }
+
+  // ---- residual harmônico = original − bateria; crossover baixo/outros
+  opts.onProgress?.(0.92);
+  const resL = new Float32Array(n);
+  const resR = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    resL[i] = left[i] - drumsL[i];
+    resR[i] = right[i] - drumsR[i];
+  }
+  // Baixo: LP 150 Hz ×2 cascades (24 dB/oct) — o kick fica na bateria (HPSS),
+  // então o que sobra aqui é baixo elétrico/sintetizado/sub-grave.
+  const bassL = biquad(resL, 'lowpass', fs, 150, 0.7);
+  biquadInPlace(bassL, 'lowpass', fs, 150, 0.7);
+  const bassR = biquad(resR, 'lowpass', fs, 150, 0.7);
+  biquadInPlace(bassR, 'lowpass', fs, 150, 0.7);
+  // Outros: residual − baixo (reaproveita os buffers do residual)
+  for (let i = 0; i < n; i++) {
+    resL[i] -= bassL[i];
+    resR[i] -= bassR[i];
+  }
+  opts.onProgress?.(1);
+
+  return {
+    drums: { left: drumsL, right: drumsR, sampleRate: fs },
+    bass: { left: bassL, right: bassR, sampleRate: fs },
+    other: { left: resL, right: resR, sampleRate: fs },
+  };
+}

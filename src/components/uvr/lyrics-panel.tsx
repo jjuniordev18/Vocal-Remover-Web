@@ -1,0 +1,369 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useStudio } from '@/lib/studio-store';
+import type { LyricDoc } from '@/lib/lyrics';
+import { parseLyrics, toLrc } from '@/lib/lyrics';
+import { fmtTime } from '@/lib/types';
+import { saveBlob } from '@/lib/save';
+import { toast } from '@/hooks/use-toast';
+import { Button } from '@/components/ui/button';
+import { Slider } from '@/components/ui/slider';
+import { Textarea } from '@/components/ui/textarea';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import {
+  Captions, Download, FileUp, Mic2, Pause, Play, RotateCcw, Stamp, Trash2, Type, Undo2, X,
+} from 'lucide-react';
+
+function baseName(name: string): string {
+  return name.replace(/\.[^.]+$/, '');
+}
+
+export function LyricsPanel({ fileId }: { fileId: string }) {
+  const file = useStudio((s) => s.files.find((f) => f.id === fileId) ?? null);
+  const doc = useStudio((s) => s.lyrics[fileId] ?? null);
+  const setLyricsDoc = useStudio((s) => s.setLyricsDoc);
+  const ensureVariant = useStudio((s) => s.ensureVariant);
+  const karaokeIntensity = useStudio((s) => s.settings.karaokeIntensity);
+  const addLog = useStudio((s) => s.addLog);
+
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState('');
+  const [syncing, setSyncing] = useState(false);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const saveDoc = useCallback(
+    (d: LyricDoc | null, okMsg?: string) => {
+      setLyricsDoc(fileId, d);
+      if (d && okMsg) addLog(`Legendas "${file?.name ?? ''}": ${okMsg}`, 'ok');
+    },
+    [setLyricsDoc, fileId, file?.name, addLog]
+  );
+
+  const importFile = async (f: File) => {
+    const raw = await f.text();
+    const parsed = parseLyrics(raw);
+    if (!parsed.lines.length) {
+      toast({ title: 'Arquivo vazio', description: `"${f.name}" não contém linhas de letra.`, variant: 'destructive' });
+      return;
+    }
+    saveDoc(parsed, `importado de ${f.name} — ${parsed.lines.length} linhas${parsed.hasTimes ? ' sincronizadas' : ' (sem tempos — use o modo Sincronizar)'}`);
+    if (!parsed.hasTimes) {
+      setSyncing(true);
+      toast({ title: 'Letra sem tempos', description: 'Abra o modo Sincronizar e aperte Espaço no início de cada verso.' });
+    } else {
+      toast({ title: 'Legendas carregadas', description: `${parsed.lines.length} linhas sincronizadas. Toque no Karaokê e veja a letra rolar no Player.` });
+    }
+  };
+
+  const usePasted = () => {
+    const parsed = parseLyrics(pasteText);
+    if (!parsed.lines.length) {
+      toast({ title: 'Nada para usar', description: 'Cole ao menos uma linha de letra.', variant: 'destructive' });
+      return;
+    }
+    saveDoc(parsed, `${parsed.lines.length} linhas coladas${parsed.hasTimes ? '' : ' (sem tempos)'}`);
+    setPasteOpen(false);
+    setPasteText('');
+    if (!parsed.hasTimes) setSyncing(true);
+  };
+
+  const exportLrc = () => {
+    if (!doc || !file) return;
+    const lrc = toLrc(doc);
+    void saveBlob(new Blob([lrc], { type: 'text/plain;charset=utf-8' }), `${baseName(file.name)}.lrc`);
+    addLog(`"${baseName(file.name)}.lrc" salvo.`, 'ok');
+  };
+
+  // ------------------------------------------------------------------ sincronização manual
+
+  const [syncIdx, setSyncIdx] = useState(0);
+  const [syncPos, setSyncPos] = useState(0);
+  const [syncPlaying, setSyncPlaying] = useState(false);
+  const ctxRef = useRef<AudioContext | null>(null);
+  const srcRef = useRef<AudioBufferSourceNode | null>(null);
+  const startRef = useRef(0); // ctx.currentTime - syncPos
+  const rafRef = useRef(0);
+
+  const stopSyncPlayback = useCallback(() => {
+    if (srcRef.current) {
+      try { srcRef.current.onended = null; srcRef.current.stop(); } catch { /* já parado */ }
+      srcRef.current = null;
+    }
+    cancelAnimationFrame(rafRef.current);
+    setSyncPlaying(false);
+  }, []);
+
+  useEffect(() => () => stopSyncPlayback(), [stopSyncPlayback]);
+
+  const syncVariant = useMemo<'instrumental' | 'karaoke' | 'original'>(() => {
+    if (!file) return 'original';
+    if (file.variants.instrumental) return 'instrumental';
+    if (file.variants.vocals) return 'karaoke';
+    return 'original';
+  }, [file]);
+
+  const startSyncPlayback = useCallback(
+    (from: number) => {
+      if (!file) return;
+      if (!ctxRef.current) ctxRef.current = new AudioContext();
+      const ctx = ctxRef.current;
+      void ctx.resume();
+      if (srcRef.current) {
+        try { srcRef.current.onended = null; srcRef.current.stop(); } catch { /* já parado */ }
+        srcRef.current = null;
+      }
+      const data = ensureVariant(file.id, syncVariant, karaokeIntensity) ?? file.original;
+      if (!data.left.length) return;
+      const buf = ctx.createBuffer(2, data.left.length, data.sampleRate);
+      buf.copyToChannel(Float32Array.from(data.left), 0);
+      buf.copyToChannel(Float32Array.from(data.right), 1);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0, Math.min(from, Math.max(0, buf.duration - 0.01)));
+      srcRef.current = src;
+      startRef.current = ctx.currentTime - from;
+      setSyncPlaying(true);
+
+      const tick = () => {
+        if (!ctxRef.current) return;
+        const pos = ctxRef.current.currentTime - startRef.current;
+        setSyncPos(Math.max(0, pos));
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = requestAnimationFrame(tick);
+    },
+    [file, ensureVariant, syncVariant, karaokeIntensity]
+  );
+
+  const lines = doc?.lines ?? [];
+
+  const stamp = useCallback(() => {
+    setSyncIdx((idx) => {
+      if (idx >= lines.length) return idx;
+      const nextLines = lines.map((l, i) => (i === idx ? { ...l, t: syncPos } : l));
+      saveDoc({ ...(doc as LyricDoc), lines: nextLines, hasTimes: true });
+      return idx + 1;
+    });
+  }, [lines, syncPos, doc, saveDoc]);
+
+  const undoStamp = () => {
+    setSyncIdx((idx) => {
+      const target = idx - 1;
+      if (target < 0) return idx;
+      const nextLines = lines.map((l, i) => (i === target ? { ...l, t: -1 } : l));
+      saveDoc({ ...(doc as LyricDoc), lines: nextLines, hasTimes: nextLines.some((l) => l.t >= 0) });
+      return target;
+    });
+  };
+
+  const finishSync = useCallback(() => {
+    stopSyncPlayback();
+    setSyncing(false);
+    const timed = lines.filter((l) => l.t >= 0).length;
+    toast({
+      title: timed >= lines.length ? 'Letra sincronizada!' : 'Sincronização parcial salva',
+      description: `${timed}/${lines.length} linhas com tempo. Toque no Karaokê e veja a letra rolar no Player.`,
+    });
+  }, [lines, stopSyncPlayback]);
+
+  // Espaço marca a linha durante a sincronização
+  useEffect(() => {
+    if (!syncing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      const tgt = e.target as HTMLElement | null;
+      if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA')) return;
+      e.preventDefault();
+      if (syncIdx >= lines.length) {
+        finishSync();
+        return;
+      }
+      stamp();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [syncing, stamp, syncIdx, lines.length, finishSync]);
+
+  // Chegou na última linha → encerra automaticamente
+  useEffect(() => {
+    if (syncing && lines.length > 0 && syncIdx >= lines.length) finishSync();
+  }, [syncing, syncIdx, lines.length, finishSync]);
+
+  const enterSync = () => {
+    if (!doc) return;
+    setSyncIdx(doc.lines.findIndex((l) => l.t < 0) === -1 ? 0 : Math.max(0, doc.lines.findIndex((l) => l.t < 0)));
+    setSyncPos(0);
+    setSyncing(true);
+  };
+
+  // ------------------------------------------------------------------ render
+
+  if (syncing && doc) {
+    const done = Math.min(syncIdx, lines.length);
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center gap-2 rounded-md border border-[#fbbf24]/40 bg-[#fbbf24]/5 px-3 py-2">
+          <Mic2 className="size-4 shrink-0 text-[#fbbf24]" />
+          <p className="text-[12px] leading-snug text-[#d7d9e6]">
+            Ouça o <strong className="text-[#fbbf24]">{syncVariant === 'original' ? 'áudio original' : syncVariant === 'karaoke' ? 'karaokê' : 'instrumental'}</strong> e aperte <kbd className="rounded border border-[#3d415a] bg-[#1b1d29] px-1 font-mono text-[10px]">Espaço</kbd> (ou o botão) no <strong>início de cada verso</strong>.
+          </p>
+        </div>
+
+        <div className="rounded-md border border-[#313548] bg-[#14151f] px-3 py-4 text-center">
+          <p className="text-[11px] uppercase tracking-wider text-[#6c7089]">Linha {Math.min(syncIdx + 1, lines.length)} de {lines.length}</p>
+          <p className="mt-1 min-h-6 text-[16px] font-semibold text-[#ffffff]">
+            {syncIdx < lines.length ? lines[syncIdx].text : '✓ todas as linhas marcadas'}
+          </p>
+          <p className="mt-1 font-mono text-[12px] text-[#6c7089]">tempo do toque: {fmtTime(syncPos)}</p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button size="sm" className="h-8 bg-[#4ade80] font-bold text-[#0d1117] hover:bg-[#5ee894]" onClick={() => (syncPlaying ? stopSyncPlayback() : startSyncPlayback(syncPos))} disabled={syncIdx >= lines.length}>
+            {syncPlaying ? <Pause className="size-3.5" /> : <Play className="size-3.5 fill-current" />}
+            {syncPlaying ? 'Pausar' : 'Tocar'}
+          </Button>
+          <Button size="sm" variant="outline" className="h-8 border-[#3d415a] bg-[#1b1d29] text-[12px] text-[#c3c6d6] hover:bg-[#262939]" onClick={() => { const p = Math.max(0, syncPos - 2); setSyncPos(p); if (syncPlaying) startSyncPlayback(p); }}>
+            <RotateCcw className="size-3.5" /> −2 s
+          </Button>
+          <Button size="sm" className="h-8 bg-[#fbbf24] font-bold text-[#0d1117] hover:bg-[#fcd34d]" onClick={stamp} disabled={syncIdx >= lines.length}>
+            <Stamp className="size-3.5" /> Marcar linha (Espaço)
+          </Button>
+          <Button size="sm" variant="outline" className="h-8 border-[#3d415a] bg-[#1b1d29] text-[12px] text-[#c3c6d6] hover:bg-[#262939]" onClick={undoStamp} disabled={syncIdx === 0}>
+            <Undo2 className="size-3.5" /> Desfazer
+          </Button>
+          <Button size="sm" variant="outline" className="ml-auto h-8 border-[#4ade80]/40 text-[12px] text-[#4ade80] hover:bg-[#4ade80]/10" onClick={finishSync}>
+            Concluir ({done}/{lines.length})
+          </Button>
+          <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[#8f93a8] hover:text-white" onClick={() => { stopSyncPlayback(); setSyncing(false); }}>
+            <X className="size-3.5" /> Cancelar
+          </Button>
+        </div>
+
+        <ScrollArea className="h-40 rounded-md border border-[#313548] bg-[#14151f]">
+          <div className="p-2 font-mono text-[11px] leading-relaxed">
+            {lines.map((l, i) => (
+              <button
+                key={i}
+                type="button"
+                onClick={() => { setSyncIdx(i); const p = l.t >= 0 ? l.t : syncPos; setSyncPos(p); if (syncPlaying) startSyncPlayback(p); }}
+                className={`flex w-full items-baseline gap-2 rounded px-1.5 py-0.5 text-left hover:bg-[#262939] ${i === syncIdx ? 'bg-[#2f3247]' : ''}`}
+              >
+                <span className={`w-12 shrink-0 ${l.t >= 0 ? 'text-[#4ade80]' : 'text-[#6c7089]'}`}>{l.t >= 0 ? fmtTime(l.t) : '—'}</span>
+                <span className={i === syncIdx ? 'text-white' : 'text-[#c3c6d6]'}>{l.text}</span>
+              </button>
+            ))}
+          </div>
+        </ScrollArea>
+      </div>
+    );
+  }
+
+  if (!doc) {
+    return (
+      <div className="space-y-3">
+        <p className="text-[12px] leading-snug text-[#8f93a8]">
+          Legendas karaokê: a letra rola sincronizada no Player enquanto só o áudio toca (ideal com a variante
+          Instrumental ou Karaokê). Importe um arquivo <strong className="text-[#d7d9e6]">.lrc</strong> / <strong className="text-[#d7d9e6]">.srt</strong> já com
+          tempos, cole a letra e marque os tempos manualmente, ou deixe sem tempos e sincronize depois.
+        </p>
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".lrc,.srt,.txt,text/plain"
+          className="sr-only"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) void importFile(f);
+          }}
+        />
+        <div className="grid grid-cols-2 gap-2">
+          <Button variant="outline" className="h-9 border-[#3d415a] bg-[#1b1d29] text-[13px] text-[#d7d9e6] hover:bg-[#262939] hover:text-white" onClick={() => inputRef.current?.click()}>
+            <FileUp className="size-4" /> Importar .lrc / .srt
+          </Button>
+          <Button variant="outline" className="h-9 border-[#3d415a] bg-[#1b1d29] text-[13px] text-[#d7d9e6] hover:bg-[#262939] hover:text-white" onClick={() => setPasteOpen((v) => !v)}>
+            <Type className="size-4" /> Colar letra
+          </Button>
+        </div>
+        {pasteOpen && (
+          <div className="space-y-2">
+            <Textarea
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+              placeholder={'Cole a letra aqui — um verso por linha.\nDica: se você colar um .lrc com tempos [00:12.34], ele já vem sincronizado.'}
+              className="min-h-40 border-[#3d415a] bg-[#14151f] font-mono text-[12px] text-[#d7d9e6] placeholder:text-[#4b4f66]"
+            />
+            <div className="flex gap-2">
+              <Button size="sm" className="h-8 bg-[#4ade80] font-bold text-[#0d1117] hover:bg-[#5ee894]" onClick={usePasted}>
+                Usar esta letra
+              </Button>
+              <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[#8f93a8] hover:text-white" onClick={() => setPasteOpen(false)}>
+                Cancelar
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Documento existente
+  const timed = lines.filter((l) => l.t >= 0).length;
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2">
+        <Captions className="size-4 text-[#a3e635]" />
+        <span className="text-[13px] font-semibold text-[#d7d9e6]">
+          {doc.title || 'Letra'} · {lines.length} linhas · {timed === lines.length ? 'sincronizada' : timed > 0 ? `${timed} com tempo` : 'sem tempos'}
+        </span>
+      </div>
+
+      <div>
+        <div className="mb-1 flex items-center justify-between text-[12px] text-[#8f93a8]">
+          <span>Ajuste fino da sincronia (adiantar/atrasar tudo)</span>
+          <span className="font-mono text-[#d7d9e6]">{doc.offset > 0 ? '+' : ''}{doc.offset.toFixed(1)} s</span>
+        </div>
+        <Slider
+          value={[doc.offset]}
+          min={-5}
+          max={5}
+          step={0.1}
+          onValueChange={([v]) => saveDoc({ ...doc, offset: Math.round(v * 10) / 10 })}
+          className="py-1 [&_[role=slider]]:border-[#4ade80] [&_[role=slider]]:bg-[#4ade80]"
+        />
+      </div>
+
+      <ScrollArea className="h-44 rounded-md border border-[#313548] bg-[#14151f]">
+        <div className="p-2 font-mono text-[11px] leading-relaxed">
+          {lines.map((l, i) => (
+            <p key={i} className="flex items-baseline gap-2 px-1.5 py-0.5">
+              <span className={`w-12 shrink-0 ${l.t >= 0 ? 'text-[#4ade80]' : 'text-[#6c7089]'}`}>{l.t >= 0 ? fmtTime(l.t + doc.offset) : '—'}</span>
+              <span className="text-[#c3c6d6]">{l.text}</span>
+            </p>
+          ))}
+        </div>
+      </ScrollArea>
+
+      <div className="flex flex-wrap gap-1.5">
+        <Button size="sm" className="h-8 bg-[#fbbf24] font-bold text-[#0d1117] hover:bg-[#fcd34d]" onClick={enterSync}>
+          <Mic2 className="size-3.5" /> Sincronizar / Re-marcar tempos
+        </Button>
+        <Button size="sm" variant="outline" className="h-8 border-[#3d415a] bg-[#1b1d29] text-[12px] text-[#c3c6d6] hover:bg-[#262939]" onClick={exportLrc}>
+          <Download className="size-3.5" /> Exportar .lrc
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="ml-auto h-8 text-[12px] text-[#8f93a8] hover:text-[#f87171]"
+          onClick={() => saveDoc(null)}
+        >
+          <Trash2 className="size-3.5" /> Remover
+        </Button>
+      </div>
+    </div>
+  );
+}

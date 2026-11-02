@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { useStudio } from '@/lib/studio-store';
+import { useStudio, APP_BUILD } from '@/lib/studio-store';
 import { installErrorTrap } from '@/lib/error-trap';
 import { LandingHero } from '@/components/uvr/landing-hero';
 import { ControlPanel } from '@/components/uvr/control-panel';
@@ -67,7 +67,7 @@ export default function Home() {
           <AudioLines className="size-6 text-[#4ade80]" />
           <div className="flex items-baseline gap-2">
             <span className="text-[15px] font-black uppercase tracking-wide text-white">Vocal Remover Web</span>
-            <span className="rounded bg-[#232532] px-1.5 py-0.5 text-[10px] font-bold text-[#8f93a8]">v2.4</span>
+            <span className="rounded bg-[#232532] px-1.5 py-0.5 text-[10px] font-bold text-[#8f93a8]">{APP_BUILD}</span>
           </div>
           <div className="flex-1" />
           <Button size="sm" variant="outline" className="h-8 border-[#3d415a] bg-transparent text-[12px] text-[#c3c6d6] hover:bg-[#232532] hover:text-white" onClick={() => setDownloadsOpen(true)}>

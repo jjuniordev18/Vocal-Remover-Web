@@ -74,7 +74,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoProcess: true,
   onlyVocals: false,
   onlyInstrumental: false,
-  fourStems: false,
+  fourStems: true,
   karaoke: false,
   karaokeIntensity: 70,
   gainDb: 0,

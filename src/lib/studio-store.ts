@@ -4,10 +4,12 @@ import { create } from 'zustand';
 import type { FileItem, Settings, StereoData, VariantKey } from '@/lib/types';
 import { DEFAULT_SETTINGS, SEPARATION_KEYS } from '@/lib/types';
 import { decodeToStereo44k, generateDemoBuffers, buffersToWavFile } from '@/lib/audio/decode';
-import { dspKaraoke, dspSeparateAsync, dspSeparateLegacyAsync } from '@/lib/audio/dsp';
+import { dspKaraoke, dspSeparateAsync, dspSeparateLegacyAsync, dspExtendedStemsAsync } from '@/lib/audio/dsp';
 import { postProcessAsync, sumInstrumental } from '@/lib/postprocess';
 import { separateDemucs } from '@/lib/inference/demucs';
 import { getCachedModel, downloadModel } from '@/lib/inference/model-cache';
+import type { LyricDoc } from '@/lib/lyrics';
+import { loadLyricsFromLocal, saveLyricsToLocal } from '@/lib/lyrics';
 import { toast } from '@/hooks/use-toast';
 
 export interface LogEntry {
@@ -55,6 +57,10 @@ interface StudioState {
 
   /** Grava o resultado das ferramentas (tom/velocidade) como variante "custom". */
   setCustomVariant: (fileId: string, data: StereoData, label: string) => void;
+
+  /** Documento de letra por arquivo (legendas karaokê). */
+  lyrics: Record<string, LyricDoc>;
+  setLyricsDoc: (fileId: string, doc: LyricDoc | null) => void;
 }
 
 // Flags de controle da fila (fora do estado p/ não causar re-render)
@@ -62,7 +68,7 @@ const ctrl = { pause: false, cancel: false };
 
 // Marcador de build — aparece no log inicial. Se o navegador do usuário estiver
 // com bundle antigo em cache, o log não mostrará esta versão (diagnóstico rápido).
-export const APP_BUILD = 'v2.4.0';
+export const APP_BUILD = 'v2.5.0';
 
 // Debounce da re-fila automática (evita reprocessar a cada tick de um slider)
 let reprocessTimer: ReturnType<typeof setTimeout> | null = null;
@@ -160,6 +166,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   ],
   model: { status: 'nao-baixado', pct: 0, loadedMB: 0, totalMB: 0 },
   outDirName: null,
+  lyrics: {},
 
   setSettings: (patch) => {
     const prev = get().settings;
@@ -213,6 +220,12 @@ export const useStudio = create<StudioState>((set, get) => ({
           ),
         }));
         get().addLog(`"${f.name}" carregado — ${dur.toFixed(1)} s, ${f.name.split('.').pop()?.toUpperCase()}`, 'ok');
+        // Letra salva anteriormente para este arquivo? Restaura automaticamente.
+        const savedDoc = loadLyricsFromLocal(f.name);
+        if (savedDoc) {
+          set((s) => ({ lyrics: { ...s.lyrics, [id]: savedDoc } }));
+          get().addLog(`Letra restaurada para "${f.name}" (${savedDoc.lines.length} linhas${savedDoc.hasTimes ? ' sincronizadas' : ', sem tempos'}).`, 'info');
+        }
         if (dur > 360) {
           get().addLog(`Aviso: "${f.name}" tem mais de 6 min — no motor IA o tempo pode ser longo. Considere o Modo Amostra (30 s).`, 'warn');
         }
@@ -268,7 +281,9 @@ export const useStudio = create<StudioState>((set, get) => ({
   removeFile: (id) =>
     set((s) => {
       const files = s.files.filter((f) => f.id !== id);
-      return { files, selectedFileId: s.selectedFileId === id ? (files[0]?.id ?? null) : s.selectedFileId };
+      const lyrics = { ...s.lyrics };
+      delete lyrics[id];
+      return { files, lyrics, selectedFileId: s.selectedFileId === id ? (files[0]?.id ?? null) : s.selectedFileId };
     }),
 
   clearFinished: () =>
@@ -377,6 +392,19 @@ export const useStudio = create<StudioState>((set, get) => ({
       ),
     }));
     get().addLog(`Nova variante criada: ${label}`, 'ok');
+  },
+
+  setLyricsDoc: (fileId, doc) => {
+    const file = get().files.find((f) => f.id === fileId);
+    set((s) => {
+      const lyrics = { ...s.lyrics };
+      if (doc) lyrics[fileId] = doc;
+      else delete lyrics[fileId];
+      return { lyrics };
+    });
+    // Persiste por NOME do arquivo (sobrevive a recarregamentos; a letra volta
+    // sozinha quando o mesmo arquivo for adicionado de novo).
+    if (file) saveLyricsToLocal(file.name, doc);
   },
 
   startProcessing: async () => {
@@ -550,6 +578,9 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
 
   let stems: Partial<Record<VariantKey, StereoData>> = {};
   let available: VariantKey[] = ['original'];
+  // No DSP os stems extras (HPSS) NÃO particionam a voz: drums+bass+other = original.
+  // O instrumental correto continua sendo o complemento exato do motor v3 (orig − voz).
+  let dspOwnInst = false;
 
   if (settings.engine === 'dsp') {
     // Motor v3: máscara espectral de coerência + REPET. Se falhar (ex.: memória
@@ -557,7 +588,7 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
     let res;
     try {
       res = await dspSeparateAsync(src, {
-        onProgress: (p) => onProgress(0.05 + p * 0.6, 'Separando (DSP)…', null),
+        onProgress: (p) => onProgress(0.05 + p * 0.4, 'Separando (DSP)…', null),
         shouldStop,
       });
     } catch (e) {
@@ -565,12 +596,32 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
       if (msg === '__CANCEL__' || msg === '__PAUSE__') throw e;
       get().addLog(`DSP avançado falhou (${msg}) — usando separação rápida simples.`, 'warn');
       res = await dspSeparateLegacyAsync(src, {
-        onProgress: (p) => onProgress(0.05 + p * 0.6, 'Separando (DSP simples)…', null),
+        onProgress: (p) => onProgress(0.05 + p * 0.4, 'Separando (DSP simples)…', null),
         shouldStop,
       });
     }
     stems = { vocals: res.vocals, instrumental: res.instrumental };
     available = ['original', 'vocals', 'instrumental'];
+    dspOwnInst = true;
+
+    // Stems extras do DSP (bateria/baixo/outros) — HPSS heurístico. Falha
+    // (memória/áudio curto) não aborta: segue só com vozes + instrumental.
+    if (settings.fourStems) {
+      try {
+        const ext = await dspExtendedStemsAsync(src, {
+          onProgress: (p) => onProgress(0.45 + p * 0.2, 'Extraindo bateria/baixo/outros (DSP)…', null),
+          shouldStop,
+        });
+        stems.drums = ext.drums;
+        stems.bass = ext.bass;
+        stems.other = ext.other;
+        available = [...available, 'drums', 'bass', 'other'];
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (msg === '__CANCEL__' || msg === '__PAUSE__') throw e;
+        get().addLog(`Stems extras falharam (${msg}) — mantendo vozes + instrumental.`, 'warn');
+      }
+    }
   } else {
     const runOpts = {
       modelBuffer: await getCachedModel(),
@@ -622,8 +673,15 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
       available = Array.from(new Set([...available, 'drums', 'bass', 'other']));
     }
     if (wantInst) {
-      const inst = sumInstrumental([stems.drums, stems.bass, stems.other], fs);
-      postTargets.push({ key: 'instrumental', data: inst });
+      // IA: Demucs particiona 4 stems → instrumental = drums + bass + other.
+      // DSP: drums+bass+other = mix inteiro (HPSS não separa voz) → usa o
+      // instrumental complementar do motor v3 (original − vozes).
+      if (dspOwnInst && stems.instrumental) {
+        postTargets.push({ key: 'instrumental', data: stems.instrumental });
+      } else {
+        const inst = sumInstrumental([stems.drums, stems.bass, stems.other], fs);
+        postTargets.push({ key: 'instrumental', data: inst });
+      }
     }
   } else if (stems.instrumental && wantInst) {
     postTargets.push({ key: 'instrumental', data: stems.instrumental });
