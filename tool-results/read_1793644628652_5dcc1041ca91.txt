@@ -1,0 +1,749 @@
+     1→     1→'use client';
+     2→     2→
+     3→     3→import { create } from 'zustand';
+     4→     4→import type { FileItem, Settings, StereoData, VariantKey } from '@/lib/types';
+     5→     5→import { DEFAULT_SETTINGS, SEPARATION_KEYS } from '@/lib/types';
+     6→     6→import { decodeToStereo44k, generateDemoBuffers, buffersToWavFile } from '@/lib/audio/decode';
+     7→     7→import { dspKaraoke, dspSeparateAsync, dspSeparateLegacyAsync, dspExtendedStemsAsync } from '@/lib/audio/dsp';
+     8→     8→import { postProcessAsync, sumInstrumental } from '@/lib/postprocess';
+     9→     9→import { separateDemucs } from '@/lib/inference/demucs';
+    10→    10→import { getCachedModel, downloadModel } from '@/lib/inference/model-cache';
+    11→    11→import type { LyricDoc } from '@/lib/lyrics';
+    12→    12→import { loadLyricsFromLocal, saveLyricsToLocal } from '@/lib/lyrics';
+    13→    13→import { toast } from '@/hooks/use-toast';
+    14→    14→
+    15→    15→export interface LogEntry {
+    16→    16→  t: string;
+    17→    17→  msg: string;
+    18→    18→  level: 'info' | 'warn' | 'error' | 'ok';
+    19→    19→}
+    20→    20→
+    21→    21→interface ModelState {
+    22→    22→  status: 'nao-baixado' | 'baixando' | 'pronto' | 'erro';
+    23→    23→  pct: number;
+    24→    24→  loadedMB: number;
+    25→    25→  totalMB: number;
+    26→    26→  error?: string;
+    27→    27→}
+    28→    28→
+    29→    29→interface StudioState {
+    30→    30→  settings: Settings;
+    31→    31→  files: FileItem[];
+    32→    32→  selectedFileId: string | null;
+    33→    33→  isProcessing: boolean;
+    34→    34→  globalProgress: { done: number; total: number };
+    35→    35→  logs: LogEntry[];
+    36→    36→  model: ModelState;
+    37→    37→  outDirName: string | null;
+    38→    38→
+    39→    39→  setSettings: (patch: Partial<Settings>) => void;
+    40→    40→  addLog: (msg: string, level?: LogEntry['level']) => void;
+    41→    41→  selectFile: (id: string | null) => void;
+    42→    42→  addFiles: (files: File[]) => Promise<void>;
+    43→    43→  addDemo: () => Promise<void>;
+    44→    44→  removeFile: (id: string) => void;
+    45→    45→  clearFinished: () => void;
+    46→    46→  setOutDirName: (name: string | null) => void;
+    47→    47→
+    48→    48→  startProcessing: () => Promise<void>;
+    49→    49→  pauseProcessing: () => void;
+    50→    50→  cancelProcessing: () => void;
+    51→    51→
+    52→    52→  downloadModelNow: () => Promise<boolean>;
+    53→    53→  setModelStatus: (patch: Partial<ModelState>) => void;
+    54→    54→
+    55→    55→  /** Garante que a variante existe (derivando instrumental/karaokê sob demanda). */
+    56→    56→  ensureVariant: (fileId: string, key: VariantKey, karaokeIntensity?: number) => StereoData | null;
+    57→    57→
+    58→    58→  /** Grava o resultado das ferramentas (tom/velocidade) como variante "custom". */
+    59→    59→  setCustomVariant: (fileId: string, data: StereoData, label: string) => void;
+    60→    60→
+    61→    61→  /** Documento de letra por arquivo (legendas karaokê). */
+    62→    62→  lyrics: Record<string, LyricDoc>;
+    63→    63→  setLyricsDoc: (fileId: string, doc: LyricDoc | null) => void;
+    64→    64→}
+    65→    65→
+    66→    66→// Flags de controle da fila (fora do estado p/ não causar re-render)
+    67→    67→const ctrl = { pause: false, cancel: false };
+    68→    68→
+    69→    69→// Marcador de build — aparece no log inicial. Se o navegador do usuário estiver
+    70→    70→// com bundle antigo em cache, o log não mostrará esta versão (diagnóstico rápido).
+    71→    71→export const APP_BUILD = 'v2.5.0';
+    72→    72→
+    73→    73→// Debounce da re-fila automática (evita reprocessar a cada tick de um slider)
+    74→    74→let reprocessTimer: ReturnType<typeof setTimeout> | null = null;
+    75→    75→// Ajuste mudou DURANTE o processamento → refaz a separação ao terminar a fila.
+    76→    76→let reprocessPending = false;
+    77→    77→const REPROCESS_DEBOUNCE_MS = 600;
+    78→    78→
+    79→    79→function now(): string {
+    80→    80→  return new Date().toLocaleTimeString('pt-BR', { hour12: false });
+    81→    81→}
+    82→    82→
+    83→    83→/**
+    84→    84→ * ID único com fallback — `crypto.randomUUID()` não existe em contextos
+    85→    85→ * não seguros (HTTP) nem em navegadores antigos (Safari < 15.4, WebViews),
+    86→    86→ * o que fazia o upload falhar silenciosamente.
+    87→    87→ */
+    88→    88→function makeId(): string {
+    89→    89→  const c = typeof crypto !== 'undefined' ? crypto : undefined;
+    90→    90→  if (c && typeof c.randomUUID === 'function') {
+    91→    91→    try {
+    92→    92→      return c.randomUUID();
+    93→    93→    } catch {
+    94→    94→      /* segue para o fallback */
+    95→    95→    }
+    96→    96→  }
+    97→    97→  if (c && typeof c.getRandomValues === 'function') {
+    98→    98→    const buf = new Uint8Array(16);
+    99→    99→    c.getRandomValues(buf);
+   100→   100→    buf[6] = (buf[6] & 0x0f) | 0x40; // versão 4
+   101→   101→    buf[8] = (buf[8] & 0x3f) | 0x80; // variante RFC
+   102→   102→    const hex = Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+   103→   103→    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+   104→   104→  }
+   105→   105→  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+   106→   106→}
+   107→   107→
+   108→   108→function chunkSecondsFromSegment(seg: number): number {
+   109→   109→  // 32→~4,6 s … 256→~9 s … 772→~19,5 s (afeta memória/latência do janelamento)
+   110→   110→  return 4 + seg * 0.02;
+   111→   111→}
+   112→   112→
+   113→   113→/**
+   114→   114→ * Reprocessa automaticamente os arquivos concluídos quando um ajuste que
+   115→   115→ * afeta a separação muda (ex.: ativar o Modo Karaokê depois de processar).
+   116→   116→ * Antes disso o botão "Iniciar" ficava desabilitado e nada acontecia.
+   117→   117→ */
+   118→   118→function scheduleReprocess(): void {
+   119→   119→  if (reprocessTimer) clearTimeout(reprocessTimer);
+   120→   120→  reprocessTimer = setTimeout(() => {
+   121→   121→    reprocessTimer = null;
+   122→   122→    const st = useStudio.getState();
+   123→   123→    const hasDone = st.files.some((f) => f.status === 'concluido');
+   124→   124→    if (!hasDone) return;
+   125→   125→    if (st.isProcessing) {
+   126→   126→      // Antes o ajuste era simplesmente ENGOLIDO aqui (o timer abortava e nada
+   127→   127→      // acontecia — ex.: ativar Karaokê durante o processamento não gerava a
+   128→   128→      // variante). Agora fica pendente e a fila refaz ao terminar.
+   129→   129→      reprocessPending = true;
+   130→   130→      return;
+   131→   131→    }
+   132→   132→    reenqueueDone();
+   133→   133→    if (useStudio.getState().settings.autoProcess) void useStudio.getState().startProcessing();
+   134→   134→  }, REPROCESS_DEBOUNCE_MS);
+   135→   135→}
+   136→   136→
+   137→   137→/** Marca os concluídos como "fila" com o motivo "Ajustes alterados". */
+   138→   138→function reenqueueDone(): void {
+   139→   139→  useStudio.setState((s) => ({
+   140→   140→    files: s.files.map((f) =>
+   141→   141→      f.status === 'concluido'
+   142→   142→        ? { ...f, status: 'fila', progress: 0, etaSec: null, statusText: 'Ajustes alterados' }
+   143→   143→        : f
+   144→   144→    ),
+   145→   145→  }));
+   146→   146→  useStudio.getState().addLog('Ajustes alterados — arquivos concluídos voltaram para a fila para refazer a separação.', 'info');
+   147→   147→}
+   148→   148→
+   149→   149→/** Inicia o processamento automaticamente (se o ajuste estiver ativo e a fila livre). */
+   150→   150→function maybeAutoStart(): void {
+   151→   151→  const st = useStudio.getState();
+   152→   152→  if (!st.settings.autoProcess) return;
+   153→   153→  if (st.isProcessing) return;
+   154→   154→  if (!st.files.some((f) => f.status === 'fila' || f.status === 'pausado')) return;
+   155→   155→  void st.startProcessing();
+   156→   156→}
+   157→   157→
+   158→   158→export const useStudio = create<StudioState>((set, get) => ({
+   159→   159→  settings: { ...DEFAULT_SETTINGS },
+   160→   160→  files: [],
+   161→   161→  selectedFileId: null,
+   162→   162→  isProcessing: false,
+   163→   163→  globalProgress: { done: 0, total: 0 },
+   164→   164→  logs: [
+   165→   165→    { t: now(), msg: `Vocal Remover Web iniciado — build ${APP_BUILD}. Nenhum áudio sai do seu dispositivo.`, level: 'ok' },
+   166→   166→  ],
+   167→   167→  model: { status: 'nao-baixado', pct: 0, loadedMB: 0, totalMB: 0 },
+   168→   168→  outDirName: null,
+   169→   169→  lyrics: {},
+   170→   170→
+   171→   171→  setSettings: (patch) => {
+   172→   172→    const prev = get().settings;
+   173→   173→    const next = { ...prev, ...patch };
+   174→   174→    set((s) => ({ settings: { ...s.settings, ...patch } }));
+   175→   175→
+   176→   176→    // Um ajuste que afeta a separação mudou? Reprocessa os arquivos concluídos
+   177→   177→    // automaticamente (com debounce para não disparar a cada tick de slider).
+   178→   178→    const affectsSeparation = SEPARATION_KEYS.some((k) => prev[k] !== next[k]);
+   179→   179→    if (affectsSeparation) scheduleReprocess();
+   180→   180→  },
+   181→   181→
+   182→   182→  addLog: (msg, level = 'info') =>
+   183→   183→    set((s) => ({ logs: [...s.logs.slice(-300), { t: now(), msg, level }] })),
+   184→   184→
+   185→   185→  /* nota: reprocessPending é consumido dentro de startProcessing (ver loop abaixo) */
+   186→   186→
+   187→   187→  selectFile: (id) => set({ selectedFileId: id }),
+   188→   188→
+   189→   189→  addFiles: async (files) => {
+   190→   190→    for (const f of files) {
+   191→   191→      const id = makeId();
+   192→   192→      const item: FileItem = {
+   193→   193→        id,
+   194→   194→        name: f.name,
+   195→   195→        sizeBytes: f.size,
+   196→   196→        durationSec: 0,
+   197→   197→        status: 'fila',
+   198→   198→        progress: 0,
+   199→   199→        etaSec: null,
+   200→   200→        statusText: 'Decodificando…',
+   201→   201→        original: { left: new Float32Array(0), right: new Float32Array(0), sampleRate: 44100 },
+   202→   202→        variants: {},
+   203→   203→        available: ['original'],
+   204→   204→      };
+   205→   205→      set((s) => ({ files: [...s.files, item], selectedFileId: s.selectedFileId ?? id }));
+   206→   206→      try {
+   207→   207→        const buf = await f.arrayBuffer();
+   208→   208→        const decoded = await decodeToStereo44k(buf, f.name);
+   209→   209→        const dur = decoded.durationSec;
+   210→   210→        set((s) => ({
+   211→   211→          files: s.files.map((it) =>
+   212→   212→            it.id === id
+   213→   213→              ? {
+   214→   214→                  ...it,
+   215→   215→                  durationSec: dur,
+   216→   216→                  original: { left: decoded.left, right: decoded.right, sampleRate: decoded.sampleRate },
+   217→   217→                  statusText: 'Na fila',
+   218→   218→                }
+   219→   219→              : it
+   220→   220→          ),
+   221→   221→        }));
+   222→   222→        get().addLog(`"${f.name}" carregado — ${dur.toFixed(1)} s, ${f.name.split('.').pop()?.toUpperCase()}`, 'ok');
+   223→   223→        // Letra salva anteriormente para este arquivo? Restaura automaticamente.
+   224→   224→        const savedDoc = loadLyricsFromLocal(f.name);
+   225→   225→        if (savedDoc) {
+   226→   226→          set((s) => ({ lyrics: { ...s.lyrics, [id]: savedDoc } }));
+   227→   227→          get().addLog(`Letra restaurada para "${f.name}" (${savedDoc.lines.length} linhas${savedDoc.hasTimes ? ' sincronizadas' : ', sem tempos'}).`, 'info');
+   228→   228→        }
+   229→   229→        if (dur > 360) {
+   230→   230→          get().addLog(`Aviso: "${f.name}" tem mais de 6 min — no motor IA o tempo pode ser longo. Considere o Modo Amostra (30 s).`, 'warn');
+   231→   231→        }
+   232→   232→        try {
+   233→   233→          maybeAutoStart();
+   234→   234→        } catch (autoErr) {
+   235→   235→          // Se o disparo automático falhar, o arquivo ficava "Na fila" para sempre
+   236→   236→          // sem explicação — agora o motivo aparece no registro.
+   237→   237→          const m = autoErr instanceof Error ? autoErr.message : String(autoErr);
+   238→   238→          get().addLog(`Falha ao iniciar o processamento automático: ${m}. Clique em “Iniciar Processamento”.`, 'error');
+   239→   239→        }
+   240→   240→      } catch (e) {
+   241→   241→        const msg = e instanceof Error ? e.message : String(e);
+   242→   242→        set((s) => ({
+   243→   243→          files: s.files.map((it) =>
+   244→   244→            it.id === id
+   245→   245→              ? { ...it, status: 'erro', statusText: 'Erro', error: 'Formato não suportado ou arquivo corrompido' }
+   246→   246→              : it
+   247→   247→          ),
+   248→   248→        }));
+   249→   249→        get().addLog(`Erro ao decodificar "${f.name}": formato não suportado? ${msg}`, 'error');
+   250→   250→        toast({
+   251→   251→          title: 'Não foi possível decodificar o arquivo',
+   252→   252→          description: `"${f.name}" — formato não suportado ou arquivo corrompido.`,
+   253→   253→          variant: 'destructive',
+   254→   254→        });
+   255→   255→      }
+   256→   256→    }
+   257→   257→  },
+   258→   258→
+   259→   259→  addDemo: async () => {
+   260→   260→    const id = makeId();
+   261→   261→    const { left, right } = generateDemoBuffers();
+   262→   262→    const dur = left.length / 44100;
+   263→   263→    const item: FileItem = {
+   264→   264→      id,
+   265→   265→      name: 'tom-de-demonstracao.wav',
+   266→   266→      sizeBytes: left.length * 4,
+   267→   267→      durationSec: dur,
+   268→   268→      status: 'fila',
+   269→   269→      progress: 0,
+   270→   270→      etaSec: null,
+   271→   271→      statusText: 'Na fila',
+   272→   272→      original: { left, right, sampleRate: 44100 },
+   273→   273→      variants: {},
+   274→   274→      available: ['original'],
+   275→   275→    };
+   276→   276→    set((s) => ({ files: [...s.files, item], selectedFileId: id }));
+   277→   277→    get().addLog('Tom de demonstração gerado (voz central + backing lateral + baixo + percussão).', 'ok');
+   278→   278→    maybeAutoStart();
+   279→   279→  },
+   280→   280→
+   281→   281→  removeFile: (id) =>
+   282→   282→    set((s) => {
+   283→   283→      const files = s.files.filter((f) => f.id !== id);
+   284→   284→      const lyrics = { ...s.lyrics };
+   285→   285→      delete lyrics[id];
+   286→   286→      return { files, lyrics, selectedFileId: s.selectedFileId === id ? (files[0]?.id ?? null) : s.selectedFileId };
+   287→   287→    }),
+   288→   288→
+   289→   289→  clearFinished: () =>
+   290→   290→    set((s) => {
+   291→   291→      const files = s.files.filter((f) => f.status !== 'concluido');
+   292→   292→      return { files, selectedFileId: files.some((f) => f.id === s.selectedFileId) ? s.selectedFileId : (files[0]?.id ?? null) };
+   293→   293→    }),
+   294→   294→
+   295→   295→  setOutDirName: (name) => set({ outDirName: name }),
+   296→   296→
+   297→   297→  pauseProcessing: () => {
+   298→   298→    ctrl.pause = true;
+   299→   299→    get().addLog('Pausa solicitada — concluindo o segmento atual…', 'warn');
+   300→   300→  },
+   301→   301→
+   302→   302→  cancelProcessing: () => {
+   303→   303→    ctrl.cancel = true;
+   304→   304→    get().addLog('Cancelamento solicitado…', 'warn');
+   305→   305→  },
+   306→   306→
+   307→   307→  setModelStatus: (patch) => set((s) => ({ model: { ...s.model, ...patch } })),
+   308→   308→
+   309→   309→  downloadModelNow: async () => {
+   310→   310→    const st = get().model;
+   311→   311→    if (st.status === 'pronto') return true;
+   312→   312→    if (st.status === 'baixando') return false;
+   313→   313→
+   314→   314→    const cached = await getCachedModel();
+   315→   315→    if (cached) {
+   316→   316→      set({ model: { status: 'pronto', pct: 100, loadedMB: cached.byteLength / 1048576, totalMB: cached.byteLength / 1048576 } });
+   317→   317→      get().addLog('Modelo HTDemucs encontrado em cache — pronto para uso.', 'ok');
+   318→   318→      return true;
+   319→   319→    }
+   320→   320→
+   321→   321→    set({ model: { status: 'baixando', pct: 0, loadedMB: 0, totalMB: 0 } });
+   322→   322→    get().addLog('Baixando modelo HTDemucs ONNX (~164 MB) do Hugging Face…');
+   323→   323→    try {
+   324→   324→      const buf = await downloadModel((loadedMB, totalMB, pct) => {
+   325→   325→        set({ model: { status: 'baixando', pct, loadedMB, totalMB } });
+   326→   326→      });
+   327→   327→      set({ model: { status: 'pronto', pct: 100, loadedMB: buf.byteLength / 1048576, totalMB: buf.byteLength / 1048576 } });
+   328→   328→      get().addLog(`Modelo baixado e salvo em cache (${(buf.byteLength / 1048576).toFixed(0)} MB). Próximas visitas não baixam de novo.`, 'ok');
+   329→   329→      return true;
+   330→   330→    } catch (e) {
+   331→   331→      const msg = e instanceof Error ? e.message : 'Falha desconhecida';
+   332→   332→      set({ model: { status: 'erro', pct: 0, loadedMB: 0, totalMB: 0, error: msg } });
+   333→   333→      get().addLog(`Erro ao baixar o modelo: ${msg}`, 'error');
+   334→   334→      return false;
+   335→   335→    }
+   336→   336→  },
+   337→   337→
+   338→   338→  ensureVariant: (fileId, key, karaokeIntensity) => {
+   339→   339→    const file = get().files.find((f) => f.id === fileId);
+   340→   340→    if (!file) return null;
+   341→   341→    if (key === 'original') return file.original;
+   342→   342→    if (file.variants[key]) return file.variants[key]!;
+   343→   343→    const fs = file.original.sampleRate;
+   344→   344→
+   345→   345→    if (key === 'instrumental') {
+   346→   346→      const parts: StereoData[] = [];
+   347→   347→      if (file.variants.drums && file.variants.bass && file.variants.other) {
+   348→   348→        parts.push(file.variants.drums, file.variants.bass, file.variants.other);
+   349→   349→      } else if (file.variants.vocals) {
+   350→   350→        const n = file.original.left.length;
+   351→   351→        const left = new Float32Array(n);
+   352→   352→        const right = new Float32Array(n);
+   353→   353→        for (let i = 0; i < n; i++) {
+   354→   354→          left[i] = file.original.left[i] - file.variants.vocals.left[i];
+   355→   355→          right[i] = file.original.right[i] - file.variants.vocals.right[i];
+   356→   356→        }
+   357→   357→        parts.push({ left, right, sampleRate: fs });
+   358→   358→      }
+   359→   359→      if (!parts.length) return null;
+   360→   360→      const inst = sumInstrumental(parts, fs);
+   361→   361→      set((s) => ({
+   362→   362→        files: s.files.map((f) => (f.id === fileId ? { ...f, variants: { ...f.variants, instrumental: inst } } : f)),
+   363→   363→      }));
+   364→   364→      return inst;
+   365→   365→    }
+   366→   366→
+   367→   367→    if (key === 'karaoke') {
+   368→   368→      if (!file.variants.vocals) return null;
+   369→   369→      const intensity = karaokeIntensity ?? get().settings.karaokeIntensity;
+   370→   370→      const kar = dspKaraoke(file.original, file.variants.vocals, intensity);
+   371→   371→      set((s) => ({
+   372→   372→        files: s.files.map((f) =>
+   373→   373→          f.id === fileId ? { ...f, variants: { ...f.variants, karaoke: kar }, karaokeCachedAt: intensity } : f
+   374→   374→        ),
+   375→   375→      }));
+   376→   376→      return kar;
+   377→   377→    }
+   378→   378→    return null;
+   379→   379→  },
+   380→   380→
+   381→   381→  setCustomVariant: (fileId, data, label) => {
+   382→   382→    set((s) => ({
+   383→   383→      files: s.files.map((f) =>
+   384→   384→        f.id === fileId
+   385→   385→          ? {
+   386→   386→              ...f,
+   387→   387→              variants: { ...f.variants, custom: data },
+   388→   388→              available: Array.from(new Set([...f.available, 'custom' as VariantKey])),
+   389→   389→              statusText: label,
+   390→   390→            }
+   391→   391→          : f
+   392→   392→      ),
+   393→   393→    }));
+   394→   394→    get().addLog(`Nova variante criada: ${label}`, 'ok');
+   395→   395→  },
+   396→   396→
+   397→   397→  setLyricsDoc: (fileId, doc) => {
+   398→   398→    const file = get().files.find((f) => f.id === fileId);
+   399→   399→    set((s) => {
+   400→   400→      const lyrics = { ...s.lyrics };
+   401→   401→      if (doc) lyrics[fileId] = doc;
+   402→   402→      else delete lyrics[fileId];
+   403→   403→      return { lyrics };
+   404→   404→    });
+   405→   405→    // Persiste por NOME do arquivo (sobrevive a recarregamentos; a letra volta
+   406→   406→    // sozinha quando o mesmo arquivo for adicionado de novo).
+   407→   407→    if (file) saveLyricsToLocal(file.name, doc);
+   408→   408→  },
+   409→   409→
+   410→   410→  startProcessing: async () => {
+   411→   411→    const st = get();
+   412→   412→    if (st.isProcessing) return;
+   413→   413→
+   414→   414→    const initial = st.files.filter(
+   415→   415→      (f) => f.status === 'fila' || f.status === 'pausado' || (f.status === 'erro' && f.original.left.length > 0)
+   416→   416→    );
+   417→   417→    if (!initial.length) {
+   418→   418→      st.addLog('Nenhum arquivo na fila. Adicione músicas primeiro.', 'warn');
+   419→   419→      return;
+   420→   420→    }
+   421→   421→
+   422→   422→    ctrl.pause = false;
+   423→   423→    ctrl.cancel = false;
+   424→   424→    set({ isProcessing: true, globalProgress: { done: 0, total: initial.length } });
+   425→   425→
+   426→   426→    if (st.settings.engine === 'ia') {
+   427→   427→      st.addLog('Motor selecionado: IA — Demucs (HTDemucs 4 stems).');
+   428→   428→      const ok = await get().downloadModelNow();
+   429→   429→      if (!ok) {
+   430→   430→        set({ isProcessing: false });
+   431→   431→        get().addLog('Processamento cancelado: o modelo de IA não está disponível. Tente o motor Rápido (DSP).', 'error');
+   432→   432→        return;
+   433→   433→      }
+   434→   434→    } else {
+   435→   435→      get().addLog('Motor selecionado: Rápido — DSP v3 (coerência de centro + supressão de fundo repetitivo, sem download).');
+   436→   436→    }
+   437→   437→
+   438→   438→    let done = 0;
+   439→   439→    let total = initial.length;
+   440→   440→    let okCount = 0;
+   441→   441→    let firstPass = true;
+   442→   442→
+   443→   443→    // Watchdog: se o progresso não mudar por >60 s (aba em segundo plano suspensa,
+   444→   444→    // download travado, etc.) avisa no registro — antes o usuário via só "não separa".
+   445→   445→    let lastSig = '';
+   446→   446→    let lastSigAt = Date.now();
+   447→   447→    let stalledWarned = false;
+   448→   448→    const watchdog = setInterval(() => {
+   449→   449→      const st = get();
+   450→   450→      if (!st.isProcessing) return;
+   451→   451→      const cur = st.files.find((f) => f.status === 'processando');
+   452→   452→      const modelPart = st.model.status === 'baixando' ? `|mdl:${st.model.pct}` : '';
+   453→   453→      const sig = `${cur?.id ?? ''}|${cur ? `${cur.progress.toFixed(3)}${cur.statusText}` : ''}${modelPart}`;
+   454→   454→      if (sig !== lastSig) {
+   455→   455→        lastSig = sig;
+   456→   456→        lastSigAt = Date.now();
+   457→   457→        stalledWarned = false;
+   458→   458→        return;
+   459→   459→      }
+   460→   460→      if (!stalledWarned && Date.now() - lastSigAt > 60000) {
+   461→   461→        stalledWarned = true;
+   462→   462→        const where = cur ? `em “${cur.statusText}”` : 'no download do modelo';
+   463→   463→        get().addLog(`Atenção: o processamento está sem avançar há mais de 1 minuto (${where}). Mantenha a aba visível — navegadores suspendem abas em segundo plano. Se não avançar, cancele e recomece.`, 'warn');
+   464→   464→      }
+   465→   465→    }, 5000);
+   466→   466→
+   467→   467→    // Loop externo: drena a fila — arquivos adicionados (ou re-enfileirados por
+   468→   468→    // mudança de ajustes) durante a execução também são processados.
+   469→   469→    try {
+   470→   470→      while (!ctrl.cancel) {
+   471→   471→        const queue = get().files.filter((f) => {
+   472→   472→          if (f.status === 'fila' || f.status === 'pausado') return true;
+   473→   473→          return firstPass && f.status === 'erro' && f.original.left.length > 0;
+   474→   474→        });
+   475→   475→        firstPass = false;
+   476→   476→        if (!queue.length) {
+   477→   477→          // Ajuste de separação mudou enquanto a fila rodava → refaz agora.
+   478→   478→          if (reprocessPending && !ctrl.cancel) {
+   479→   479→            reprocessPending = false;
+   480→   480→            reenqueueDone();
+   481→   481→            continue;
+   482→   482→          }
+   483→   483→          break;
+   484→   484→        }
+   485→   485→
+   486→   486→        total = Math.max(total, done + queue.length);
+   487→   487→        set((s) => ({ globalProgress: { done, total } }));
+   488→   488→
+   489→   489→        for (const file of queue) {
+   490→   490→          if (ctrl.cancel) break;
+   491→   491→          while (ctrl.pause && !ctrl.cancel) {
+   492→   492→            await new Promise((r) => setTimeout(r, 300));
+   493→   493→          }
+   494→   494→          if (ctrl.cancel) break;
+   495→   495→
+   496→   496→          try {
+   497→   497→            await processOne(file.id, set, get);
+   498→   498→            okCount++;
+   499→   499→          } catch (e) {
+   500→   500→            const msg = e instanceof Error ? e.message : String(e);
+   501→   501→            if (msg === '__CANCEL__') break;
+   502→   502→            set((s) => ({
+   503→   503→              files: s.files.map((f) => (f.id === file.id ? { ...f, status: 'pausado', statusText: 'Pausado' } : f)),
+   504→   504→            }));
+   505→   505→            if (msg === '__PAUSE__') {
+   506→   506→              get().addLog(`"${file.name}" pausado. Clique em Iniciar Processamento para continuar.`, 'warn');
+   507→   507→            } else {
+   508→   508→              set((s) => ({
+   509→   509→                files: s.files.map((f) =>
+   510→   510→                  f.id === file.id ? { ...f, status: 'erro', statusText: 'Erro', error: msg } : f
+   511→   511→                ),
+   512→   512→              }));
+   513→   513→              get().addLog(`Erro ao processar "${file.name}": ${msg}`, 'error');
+   514→   514→              toast({
+   515→   515→                title: `Erro ao processar "${file.name}"`,
+   516→   516→                description: msg,
+   517→   517→                variant: 'destructive',
+   518→   518→              });
+   519→   519→            }
+   520→   520→          }
+   521→   521→          done++;
+   522→   522→          set((s) => ({ globalProgress: { done, total } }));
+   523→   523→        }
+   524→   524→      }
+   525→   525→    } finally {
+   526→   526→      clearInterval(watchdog);
+   527→   527→    }
+   528→   528→
+   529→   529→    set({ isProcessing: false });
+   530→   530→    if (ctrl.cancel) {
+   531→   531→      get().addLog('Processamento cancelado pelo usuário.', 'warn');
+   532→   532→    } else {
+   533→   533→      get().addLog('Fila concluída. Ouça e baixe os stems no player.', 'ok');
+   534→   534→      if (okCount > 0) {
+   535→   535→        toast({
+   536→   536→          title: okCount === 1 ? 'Separação concluída' : `${okCount} músicas separadas`,
+   537→   537→          description: 'Troque entre Original / Vozes / Instrumental no player ou baixe os stems.',
+   538→   538→        });
+   539→   539→      }
+   540→   540→    }
+   541→   541→  },
+   542→   542→}));
+   543→   543→
+   544→   544→// ------------------------------------------------------------------
+   545→   545→
+   546→   546→type SetFn = typeof useStudio.setState;
+   547→   547→type GetFn = typeof useStudio.getState;
+   548→   548→
+   549→   549→async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void> {
+   550→   550→  const settings = get().settings;
+   551→   551→  const file = get().files.find((f) => f.id === fileId);
+   552→   552→  if (!file) return;
+   553→   553→
+   554→   554→  const update = (patch: Partial<FileItem>) =>
+   555→   555→    set((s) => ({ files: s.files.map((f) => (f.id === fileId ? { ...f, ...patch } : f)) }));
+   556→   556→
+   557→   557→  update({ status: 'processando', progress: 0, statusText: 'Preparando…', error: undefined });
+   558→   558→
+   559→   559→  if (file.original.left.length === 0) {
+   560→   560→    throw new Error('O áudio não foi decodificado — remova o arquivo da fila e carregue novamente.');
+   561→   561→  }
+   562→   562→
+   563→   563→  const fs = file.original.sampleRate;
+   564→   564→
+   565→   565→  // Modo Amostra: corta em 30 s
+   566→   566→  let src: StereoData = file.original;
+   567→   567→  if (settings.sampleMode) {
+   568→   568→    const len = Math.min(src.left.length, Math.floor(30 * fs));
+   569→   569→    src = { left: src.left.slice(0, len), right: src.right.slice(0, len), sampleRate: fs };
+   570→   570→    update({ statusText: 'Modo Amostra (30 s)' });
+   571→   571→  }
+   572→   572→
+   573→   573→  const onProgress = (pct: number, statusText: string, etaSec: number | null) =>
+   574→   574→    update({ progress: pct, statusText, etaSec });
+   575→   575→
+   576→   576→  const shouldStop = () => (ctrl.cancel ? 'cancel' : ctrl.pause ? 'pause' : null);
+   577→   577→  const onLog = (msg: string) => get().addLog(msg);
+   578→   578→
+   579→   579→  let stems: Partial<Record<VariantKey, StereoData>> = {};
+   580→   580→  let available: VariantKey[] = ['original'];
+   581→   581→  // No DSP os stems extras (HPSS) NÃO particionam a voz: drums+bass+other = original.
+   582→   582→  // O instrumental correto continua sendo o complemento exato do motor v3 (orig − voz).
+   583→   583→  let dspOwnInst = false;
+   584→   584→
+   585→   585→  if (settings.engine === 'dsp') {
+   586→   586→    // Motor v3: máscara espectral de coerência + REPET. Se falhar (ex.: memória
+   587→   587→    // baixa em celular), cai para o crossover simples em vez de abortar.
+   588→   588→    let res;
+   589→   589→    try {
+   590→   590→      res = await dspSeparateAsync(src, {
+   591→   591→        onProgress: (p) => onProgress(0.05 + p * 0.4, 'Separando (DSP)…', null),
+   592→   592→        shouldStop,
+   593→   593→      });
+   594→   594→    } catch (e) {
+   595→   595→      const msg = e instanceof Error ? e.message : String(e);
+   596→   596→      if (msg === '__CANCEL__' || msg === '__PAUSE__') throw e;
+   597→   597→      get().addLog(`DSP avançado falhou (${msg}) — usando separação rápida simples.`, 'warn');
+   598→   598→      res = await dspSeparateLegacyAsync(src, {
+   599→   599→        onProgress: (p) => onProgress(0.05 + p * 0.4, 'Separando (DSP simples)…', null),
+   600→   600→        shouldStop,
+   601→   601→      });
+   602→   602→    }
+   603→   603→    stems = { vocals: res.vocals, instrumental: res.instrumental };
+   604→   604→    available = ['original', 'vocals', 'instrumental'];
+   605→   605→    dspOwnInst = true;
+   606→   606→
+   607→   607→    // Stems extras do DSP (bateria/baixo/outros) — HPSS heurístico. Falha
+   608→   608→    // (memória/áudio curto) não aborta: segue só com vozes + instrumental.
+   609→   609→    if (settings.fourStems) {
+   610→   610→      try {
+   611→   611→        const ext = await dspExtendedStemsAsync(src, {
+   612→   612→          onProgress: (p) => onProgress(0.45 + p * 0.2, 'Extraindo bateria/baixo/outros (DSP)…', null),
+   613→   613→          shouldStop,
+   614→   614→        });
+   615→   615→        stems.drums = ext.drums;
+   616→   616→        stems.bass = ext.bass;
+   617→   617→        stems.other = ext.other;
+   618→   618→        available = [...available, 'drums', 'bass', 'other'];
+   619→   619→      } catch (e) {
+   620→   620→        const msg = e instanceof Error ? e.message : String(e);
+   621→   621→        if (msg === '__CANCEL__' || msg === '__PAUSE__') throw e;
+   622→   622→        get().addLog(`Stems extras falharam (${msg}) — mantendo vozes + instrumental.`, 'warn');
+   623→   623→      }
+   624→   624→    }
+   625→   625→  } else {
+   626→   626→    const runOpts = {
+   627→   627→      modelBuffer: await getCachedModel(),
+   628→   628→      useGpu: settings.gpu && typeof navigator !== 'undefined' && 'gpu' in navigator,
+   629→   629→      chunkSeconds: chunkSecondsFromSegment(settings.segmentSize),
+   630→   630→      overlapFrac: settings.overlapPct / 100,
+   631→   631→      shifts: settings.shifts,
+   632→   632→      onProgress,
+   633→   633→      onLog,
+   634→   634→      shouldStop,
+   635→   635→    };
+   636→   636→    if (!runOpts.modelBuffer) throw new Error('Modelo não encontrado em cache');
+   637→   637→
+   638→   638→    const first = await separateDemucs(src, runOpts);
+   639→   639→    stems = { vocals: first.vocals, drums: first.drums, bass: first.bass, other: first.other };
+   640→   640→    available = ['original', 'vocals', 'drums', 'bass', 'other'];
+   641→   641→
+   642→   642→    if (settings.ensemble) {
+   643→   643→      get().addLog('Ensemble: 2ª passada com janelamento diferente…');
+   644→   644→      const second = await separateDemucs(src, {
+   645→   645→        ...runOpts,
+   646→   646→        chunkSeconds: chunkSecondsFromSegment(Math.min(772, settings.segmentSize * 2)),
+   647→   647→        overlapFrac: Math.min(0.45, (settings.overlapPct * 1.5) / 100),
+   648→   648→      });
+   649→   649→      onProgress(0.97, 'Combinando ensemble…', null);
+   650→   650→      for (const k of ['vocals', 'drums', 'bass', 'other'] as const) {
+   651→   651→        const a = stems[k]!;
+   652→   652→        const b = second[k];
+   653→   653→        for (let i = 0; i < a.left.length; i++) {
+   654→   654→          a.left[i] = (a.left[i] + b.left[i]) / 2;
+   655→   655→          a.right[i] = (a.right[i] + b.right[i]) / 2;
+   656→   656→        }
+   657→   657→      }
+   658→   658→      get().addLog('Ensemble concluído (média das 2 execuções).', 'ok');
+   659→   659→    }
+   660→   660→  }
+   661→   661→
+   662→   662→  // Materializa e pós-processa as variantes pedidas (em blocos, sem travar a UI)
+   663→   663→  const postTargets: Array<{ key: VariantKey; data: StereoData }> = [];
+   664→   664→  const wantVocals = !settings.onlyInstrumental || settings.karaoke;
+   665→   665→  const wantInst = !settings.onlyVocals || settings.karaoke;
+   666→   666→
+   667→   667→  if (stems.vocals && wantVocals) postTargets.push({ key: 'vocals', data: stems.vocals });
+   668→   668→  if (stems.drums && stems.bass && stems.other) {
+   669→   669→    if (settings.fourStems) {
+   670→   670→      postTargets.push({ key: 'drums', data: stems.drums });
+   671→   671→      postTargets.push({ key: 'bass', data: stems.bass });
+   672→   672→      postTargets.push({ key: 'other', data: stems.other });
+   673→   673→      available = Array.from(new Set([...available, 'drums', 'bass', 'other']));
+   674→   674→    }
+   675→   675→    if (wantInst) {
+   676→   676→      // IA: Demucs particiona 4 stems → instrumental = drums + bass + other.
+   677→   677→      // DSP: drums+bass+other = mix inteiro (HPSS não separa voz) → usa o
+   678→   678→      // instrumental complementar do motor v3 (original − vozes).
+   679→   679→      if (dspOwnInst && stems.instrumental) {
+   680→   680→        postTargets.push({ key: 'instrumental', data: stems.instrumental });
+   681→   681→      } else {
+   682→   682→        const inst = sumInstrumental([stems.drums, stems.bass, stems.other], fs);
+   683→   683→        postTargets.push({ key: 'instrumental', data: inst });
+   684→   684→      }
+   685→   685→    }
+   686→   686→  } else if (stems.instrumental && wantInst) {
+   687→   687→    postTargets.push({ key: 'instrumental', data: stems.instrumental });
+   688→   688→  }
+   689→   689→
+   690→   690→  const finalVariants: Partial<Record<VariantKey, StereoData>> = {};
+   691→   691→  for (let i = 0; i < postTargets.length; i++) {
+   692→   692→    const t = postTargets[i];
+   693→   693→    onProgress(0.65 + ((i / postTargets.length) * 0.33), `Pós-processando ${VARIANT_LABEL_PT[t.key]}…`, null);
+   694→   694→    finalVariants[t.key] = await postProcessAsync(t.data, t.key, settings, {
+   695→   695→      onProgress: (p) => onProgress(0.65 + ((i + p) / postTargets.length) * 0.33, `Pós-processando ${VARIANT_LABEL_PT[t.key]}…`, null),
+   696→   696→      shouldStop,
+   697→   697→    });
+   698→   698→  }
+   699→   699→  onProgress(0.98, 'Finalizando…', null);
+   700→   700→
+   701→   701→  const finalAvail: VariantKey[] = ['original'];
+   702→   702→  if (finalVariants.vocals) finalAvail.push('vocals');
+   703→   703→  if (finalVariants.instrumental) finalAvail.push('instrumental');
+   704→   704→  if (finalVariants.drums) finalAvail.push('drums');
+   705→   705→  if (finalVariants.bass) finalAvail.push('bass');
+   706→   706→  if (finalVariants.other) finalAvail.push('other');
+   707→   707→  if (settings.karaoke && finalVariants.vocals) finalAvail.push('karaoke'); // derivado sob demanda
+   708→   708→
+   709→   709→  update({
+   710→   710→    status: 'concluido',
+   711→   711→    progress: 1,
+   712→   712→    statusText: 'Concluído',
+   713→   713→    etaSec: null,
+   714→   714→    variants: { ...file.variants, ...finalVariants },
+   715→   715→    available: finalAvail,
+   716→   716→    engineUsed: settings.engine,
+   717→   717→    // se o corte do Modo Amostra foi aplicado, substitui o "original" tocável
+   718→   718→  });
+   719→   719→
+   720→   720→  if (settings.sampleMode) {
+   721→   721→    set((s) => ({
+   722→   722→      files: s.files.map((f) => (f.id === fileId ? { ...f, original: src, durationSec: src.left.length / fs } : f)),
+   723→   723→    }));
+   724→   724→  }
+   725→   725→  get().addLog(
+   726→   726→    `"${file.name}" concluído (${settings.engine === 'ia' ? 'IA · Demucs' : 'DSP'}${settings.ensemble ? ' + ensemble' : ''}) — ${finalAvail.length} variantes.`,
+   727→   727→    'ok'
+   728→   728→  );
+   729→   729→}
+   730→   730→
+   731→   731→/** Rótulos curtos usados nos status de progresso. */
+   732→   732→const VARIANT_LABEL_PT: Partial<Record<VariantKey, string>> = {
+   733→   733→  vocals: 'Vozes',
+   734→   734→  instrumental: 'Instrumental',
+   735→   735→  karaoke: 'Karaokê',
+   736→   736→  drums: 'Bateria',
+   737→   737→  bass: 'Baixo',
+   738→   738→  other: 'Outros',
+   739→   739→  custom: 'Personalizada',
+   740→   740→};
+   741→   741→
+   742→   742→/** Exporta helper usado pela UI para salvar o tom de demonstração como arquivo real. */
+   743→   743→export { buffersToWavFile };
+   744→   744→
+   745→   745→// (debug/e2e) acesso ao store via console do navegador: __studio.getState()
+   746→   746→if (typeof window !== 'undefined') {
+   747→   747→  (window as unknown as { __studio: typeof useStudio }).__studio = useStudio;
+   748→   748→}
+   749→   749→

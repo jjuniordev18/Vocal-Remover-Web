@@ -10,6 +10,8 @@ import { separateDemucs } from '@/lib/inference/demucs';
 import { getCachedModel, downloadModel } from '@/lib/inference/model-cache';
 import type { LyricDoc } from '@/lib/lyrics';
 import { loadLyricsFromLocal, saveLyricsToLocal } from '@/lib/lyrics';
+import type { WhisperModelKey } from '@/lib/whisper';
+import { transcribeStereo, WHISPER_MODELS } from '@/lib/whisper';
 import { toast } from '@/hooks/use-toast';
 
 export interface LogEntry {
@@ -61,14 +63,30 @@ interface StudioState {
   /** Documento de letra por arquivo (legendas karaokê). */
   lyrics: Record<string, LyricDoc>;
   setLyricsDoc: (fileId: string, doc: LyricDoc | null) => void;
+
+  /** Estado da transcrição automática de letra (Whisper). */
+  transcribe: {
+    fileId: string | null;
+    active: boolean;
+    stage: 'download' | 'infer' | '';
+    pct: number;
+    statusText: string;
+  };
+  transcribeLyrics: (
+    fileId: string,
+    opts?: { model?: WhisperModelKey; language?: string; maxDurationSec?: number; device?: 'webgpu' | 'wasm' }
+  ) => Promise<boolean>;
+  cancelTranscription: () => void;
 }
 
 // Flags de controle da fila (fora do estado p/ não causar re-render)
 const ctrl = { pause: false, cancel: false };
+// Cancelamento da transcrição de letra
+let transcribeCancel = false;
 
 // Marcador de build — aparece no log inicial. Se o navegador do usuário estiver
 // com bundle antigo em cache, o log não mostrará esta versão (diagnóstico rápido).
-export const APP_BUILD = 'v2.5.0';
+export const APP_BUILD = 'v2.6.0';
 
 // Debounce da re-fila automática (evita reprocessar a cada tick de um slider)
 let reprocessTimer: ReturnType<typeof setTimeout> | null = null;
@@ -167,6 +185,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   model: { status: 'nao-baixado', pct: 0, loadedMB: 0, totalMB: 0 },
   outDirName: null,
   lyrics: {},
+  transcribe: { fileId: null, active: false, stage: '', pct: 0, statusText: '' },
 
   setSettings: (patch) => {
     const prev = get().settings;
@@ -407,6 +426,82 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (file) saveLyricsToLocal(file.name, doc);
   },
 
+  cancelTranscription: () => {
+    if (get().transcribe.active) {
+      transcribeCancel = true;
+      get().addLog('Cancelamento da transcrição solicitado…', 'warn');
+    }
+  },
+
+  transcribeLyrics: async (fileId, opts) => {
+    const st = get();
+    if (st.transcribe.active) {
+      st.addLog('Já existe uma transcrição em andamento.', 'warn');
+      return false;
+    }
+    const file = st.files.find((f) => f.id === fileId);
+    if (!file) return false;
+    // Fonte ideal: o stem de VOZES (menos instrumento → acurácia muito maior).
+    const source = file.variants.vocals ?? file.original;
+    if (!source.left.length) {
+      toast({ title: 'Nada para transcrever', description: 'Carregue/processse o áudio primeiro.', variant: 'destructive' });
+      return false;
+    }
+    const model = opts?.model ?? 'base';
+    transcribeCancel = false;
+    set({ transcribe: { fileId, active: true, stage: 'download', pct: 0, statusText: 'Preparando…' } });
+    get().addLog(`Transcrição automática iniciada para "${file.name}" (${WHISPER_MODELS[model].label}${source === file.variants.vocals ? ', fonte: stem de vozes' : ', fonte: áudio original — separe as vozes para mais acurácia'}).`);
+
+    try {
+      const result = await transcribeStereo(source, {
+        model,
+        language: opts?.language,
+        maxDurationSec: opts?.maxDurationSec,
+        device: opts?.device,
+        onStage: (stage, pct, statusText) =>
+          set({ transcribe: { fileId, active: true, stage, pct, statusText } }),
+        onLog: (msg, level) => get().addLog(msg, level),
+        shouldStop: () => (transcribeCancel ? 'cancel' : null),
+      });
+      if (!result.lines.length) {
+        toast({
+          title: 'Nenhuma letra detectada',
+          description: 'O Whisper não encontrou fala/voz cantada neste áudio (instrumental?). Tente o modelo Base ou Small, ou transcreva a partir do áudio original.',
+        });
+        get().addLog('Transcrição não produziu versos.', 'warn');
+        return false;
+      }
+      const doc: LyricDoc = {
+        title: `Auto · Whisper ${model === 'small' ? 'Small' : model === 'base' ? 'Base' : 'Tiny'}`,
+        lines: result.lines,
+        offset: 0,
+        hasTimes: true,
+      };
+      get().setLyricsDoc(fileId, doc);
+      get().addLog(`Letra transcrita automaticamente: ${result.lines.length} versos salvos como legenda karaokê.`, 'ok');
+      toast({
+        title: 'Letra gerada automaticamente!',
+        description: `${result.lines.length} versos sincronizados${result.wordLevel ? ' (karaokê palavra a palavra)' : ''}. Toque no player e veja a letra rolar.`,
+      });
+      return true;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg === '__CANCEL__') {
+        get().addLog('Transcrição cancelada pelo usuário.', 'warn');
+      } else {
+        get().addLog(`Erro na transcrição: ${msg}`, 'error');
+        toast({
+          title: 'Erro na transcrição automática',
+          description: msg.slice(0, 160),
+          variant: 'destructive',
+        });
+      }
+      return false;
+    } finally {
+      set({ transcribe: { fileId: null, active: false, stage: '', pct: 0, statusText: '' } });
+    }
+  },
+
   startProcessing: async () => {
     const st = get();
     if (st.isProcessing) return;
@@ -583,6 +678,16 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
   let dspOwnInst = false;
 
   if (settings.engine === 'dsp') {
+    // Diagnóstico de gravações ao vivo / mixagens quase mono: o DSP depende da
+    // diferença entre canais (mid/side) — em áudio quase mono ele perde a voz.
+    // Avisamos ANTES de gastar tempo de processamento.
+    const corr = stereoCorrelation(src);
+    if (corr > 0.93) {
+      get().addLog(
+        `Aviso: este áudio é quase mono (correlação L/R ${corr.toFixed(2)}) — típico de gravações ao vivo. O motor Rápido (DSP) perde eficiência nesse caso; para separar vozes de verdade, troque para o motor IA (Demucs).`,
+        'warn'
+      );
+    }
     // Motor v3: máscara espectral de coerência + REPET. Se falhar (ex.: memória
     // baixa em celular), cai para o crossover simples em vez de abortar.
     let res;
@@ -726,6 +831,34 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
     `"${file.name}" concluído (${settings.engine === 'ia' ? 'IA · Demucs' : 'DSP'}${settings.ensemble ? ' + ensemble' : ''}) — ${finalAvail.length} variantes.`,
     'ok'
   );
+}
+
+/** Correlação Pearson L×R (amostrada) — perto de 1 = mixagem quase mono. */
+function stereoCorrelation(data: { left: Float32Array; right: Float32Array }): number {
+  const n = data.left.length;
+  const step = Math.max(1, Math.floor(n / 200000)); // ~200k amostras no máximo
+  let sl = 0;
+  let sr = 0;
+  let sll = 0;
+  let srr = 0;
+  let slr = 0;
+  let count = 0;
+  for (let i = 0; i < n; i += step) {
+    const l = data.left[i];
+    const r = data.right[i];
+    sl += l;
+    sr += r;
+    sll += l * l;
+    srr += r * r;
+    slr += l * r;
+    count++;
+  }
+  if (!count) return 0;
+  const cov = slr / count - (sl / count) * (sr / count);
+  const vl = sll / count - (sl / count) ** 2;
+  const vr = srr / count - (sr / count) ** 2;
+  const den = Math.sqrt(vl * vr);
+  return den > 1e-12 ? cov / den : 0;
 }
 
 /** Rótulos curtos usados nos status de progresso. */

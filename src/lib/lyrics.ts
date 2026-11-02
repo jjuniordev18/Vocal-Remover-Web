@@ -2,10 +2,19 @@
 // Legendas karaokê — parser LRC/SRT, exportação e persistência local
 // ============================================================================
 
+/** Uma palavra com tempo (segundos) — karaokê palavra a palavra. */
+export interface LyricWord {
+  t: number;
+  text: string;
+}
+
 /** Uma linha de letra com tempo (segundos). t = -1 significa "sem tempo" (aguardando marcação). */
 export interface TimedLyric {
   t: number;
   text: string;
+  /** Palavras com tempo — presente quando a linha veio da transcrição automática
+   *  (Whisper). Permite o destaque palavra a palavra no overlay do player. */
+  words?: LyricWord[];
 }
 
 /** Documento de letra de um arquivo de áudio. offset desloca a exibição (s). */
@@ -71,7 +80,7 @@ export function parseLyrics(raw: string): LyricDoc {
     let title: string | undefined;
     let offsetSec = 0;
     for (const row of text.split('\n')) {
-      const meta = row.match(/^\[(ti|offset):(.*)\]\s*$/);
+      const meta = row.match(/^\[(ti|ar|al|by|re|ve|au|offset):(.*)\]\s*$/);
       if (meta) {
         if (meta[1] === 'ti') title = meta[2].trim();
         else {
@@ -121,17 +130,30 @@ export function toLrc(doc: LyricDoc): string {
   const out: string[] = [];
   if (doc.title) out.push(`[ti:${doc.title}]`);
   out.push('[re:Vocal Remover Web]');
+  const tag = (t: number): string => {
+    const mi = Math.floor(t / 60);
+    const si = Math.floor(t % 60);
+    const cs = Math.round((t - Math.floor(t)) * 100);
+    const frac = cs >= 100 ? 99 : cs;
+    return `[${String(mi).padStart(2, '0')}:${String(si).padStart(2, '0')}.${String(frac).padStart(2, '0')}]`;
+  };
+  const wordTag = (t: number): string => `<${tag(t).slice(1, -1)}>`;
+
   for (const l of doc.lines) {
     const t = l.t + doc.offset;
     if (l.t < 0 || !isFinite(t)) {
       out.push(l.text);
       continue;
     }
-    const mi = Math.floor(t / 60);
-    const si = Math.floor(t % 60);
-    const cs = Math.round((t - Math.floor(t)) * 100);
-    const frac = cs >= 100 ? 99 : cs;
-    out.push(`[${String(mi).padStart(2, '0')}:${String(si).padStart(2, '0')}.${String(frac).padStart(2, '0')}]${l.text}`);
+    // LRC melhorado (A2): com palavras cronometradas, emite tags <mm:ss.xx> por palavra
+    if (l.words && l.words.length) {
+      const body = l.words
+        .map((w) => `${wordTag(Math.max(0, w.t + doc.offset))}${w.text}`)
+        .join(' ');
+      out.push(`${tag(t)}${body}`);
+      continue;
+    }
+    out.push(`${tag(t)}${l.text}`);
   }
   return out.join('\n') + '\n';
 }

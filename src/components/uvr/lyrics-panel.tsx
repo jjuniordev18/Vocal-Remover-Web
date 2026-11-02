@@ -11,9 +11,12 @@ import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import { Textarea } from '@/components/ui/textarea';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
-  Captions, Download, FileUp, Mic2, Pause, Play, RotateCcw, Stamp, Trash2, Type, Undo2, X,
+  Captions, Download, FileUp, Mic2, Pause, Play, RotateCcw, Sparkles, Stamp, Trash2, Type, Undo2, X, Loader2,
 } from 'lucide-react';
+import type { WhisperModelKey } from '@/lib/whisper';
+import { WHISPER_MODELS } from '@/lib/whisper';
 
 function baseName(name: string): string {
   return name.replace(/\.[^.]+$/, '');
@@ -26,12 +29,22 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
   const ensureVariant = useStudio((s) => s.ensureVariant);
   const karaokeIntensity = useStudio((s) => s.settings.karaokeIntensity);
   const addLog = useStudio((s) => s.addLog);
+  const transcribe = useStudio((s) => s.transcribe);
+  const transcribeLyrics = useStudio((s) => s.transcribeLyrics);
+  const cancelTranscription = useStudio((s) => s.cancelTranscription);
 
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [syncing, setSyncing] = useState(false);
+  const [txOpen, setTxOpen] = useState(false);
+  const [txModel, setTxModel] = useState<WhisperModelKey>('base');
+  const [txLang, setTxLang] = useState('pt');
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const transcribing = transcribe.active && transcribe.fileId === fileId;
+  const startTranscribe = () => {
+    void transcribeLyrics(fileId, { model: txModel, language: txLang || undefined });
+  };
 
   const saveDoc = useCallback(
     (d: LyricDoc | null, okMsg?: string) => {
@@ -202,6 +215,96 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
 
   // ------------------------------------------------------------------ render
 
+  /** Bloco de transcrição automática (Whisper) — usado nos dois estados. */
+  const transcribeBlock = transcribing ? (
+    <div className="space-y-2 rounded-md border border-[#fbbf24]/40 bg-[#fbbf24]/5 p-3">
+      <div className="flex items-center gap-2">
+        <Loader2 className="size-4 shrink-0 animate-spin text-[#fbbf24]" />
+        <span className="min-w-0 flex-1 truncate text-[12px] text-[#d7d9e6]">{transcribe.statusText || 'Transcrevendo…'}</span>
+        <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-[11px] text-[#8f93a8] hover:text-[#f87171]" onClick={cancelTranscription}>
+          Cancelar
+        </Button>
+      </div>
+      <div className="h-1.5 overflow-hidden rounded bg-[#232532]">
+        <div className="h-full bg-[#fbbf24] transition-[width] duration-300" style={{ width: `${Math.round(transcribe.pct * 100)}%` }} />
+      </div>
+      <p className="text-[11px] leading-snug text-[#8f93a8]">
+        {transcribe.stage === 'download'
+          ? '1/2 · Baixando o modelo (uma única vez — fica em cache para as próximas)'
+          : '2/2 · Reconhecimento de voz rodando no seu navegador'}
+      </p>
+    </div>
+  ) : (
+    <div className="space-y-2 rounded-md border border-[#313548] bg-[#14151f] p-3">
+      <div className="flex items-start gap-2">
+        <Sparkles className="mt-0.5 size-4 shrink-0 text-[#fbbf24]" />
+        <div className="min-w-0 flex-1">
+          <p className="text-[12px] font-semibold text-[#d7d9e6]">Transcrição automática (reconhecimento de voz)</p>
+          <p className="mt-0.5 text-[11px] leading-snug text-[#8f93a8]">
+            O Whisper roda 100% no seu navegador, ouve a música e gera a letra já sincronizada — com destaque
+            palavra a palavra. Usa o stem de <strong className="text-[#d7d9e6]">Vozes</strong> quando disponível.
+            {!file?.variants.vocals && file?.status !== 'concluido' && (
+              <> <span className="text-[#fbbf24]">Dica: processe o arquivo primeiro — transcrever as vozes separadas é muito mais preciso.</span></>
+            )}
+          </p>
+          <p className="mt-1 text-[11px] leading-snug text-[#8f93a8]">
+            Escolha o <strong className="text-[#d7d9e6]">idioma da música</strong> antes de iniciar — melhora muito a acurácia.
+          </p>
+        </div>
+      </div>
+      {txOpen && (
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <p className="mb-1 text-[11px] uppercase tracking-wider text-[#6c7089]">Modelo</p>
+            <Select value={txModel} onValueChange={(v) => setTxModel(v as WhisperModelKey)}>
+              <SelectTrigger className="h-8 border-[#3d415a] bg-[#1b1d29] text-[12px] text-[#d7d9e6]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="border-[#3d415a] bg-[#232532] text-[#d7d9e6]">
+                {(Object.keys(WHISPER_MODELS) as WhisperModelKey[]).map((k) => (
+                  <SelectItem key={k} value={k} className="text-[12px]">
+                    {WHISPER_MODELS[k].label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <p className="mb-1 text-[11px] uppercase tracking-wider text-[#6c7089]">Idioma</p>
+            <Select value={txLang} onValueChange={setTxLang}>
+              <SelectTrigger className="h-8 border-[#3d415a] bg-[#1b1d29] text-[12px] text-[#d7d9e6]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="border-[#3d415a] bg-[#232532] text-[#d7d9e6]">
+                <SelectItem value="pt" className="text-[12px]">Português</SelectItem>
+                <SelectItem value="en" className="text-[12px]">Inglês</SelectItem>
+                <SelectItem value="es" className="text-[12px]">Espanhol</SelectItem>
+                <SelectItem value="it" className="text-[12px]">Italiano</SelectItem>
+                <SelectItem value="fr" className="text-[12px]">Francês</SelectItem>
+                <SelectItem value="de" className="text-[12px]">Alemão</SelectItem>
+                <SelectItem value="ja" className="text-[12px]">Japonês</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      )}
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          className="h-8 bg-[#fbbf24] font-bold text-[#0d1117] hover:bg-[#fcd34d]"
+          onClick={() => (txOpen ? startTranscribe() : setTxOpen(true))}
+        >
+          <Sparkles className="size-3.5" /> {txOpen ? 'Iniciar transcrição' : 'Transcrever letra com IA'}
+        </Button>
+        {txOpen && (
+          <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[#8f93a8] hover:text-white" onClick={() => setTxOpen(false)}>
+            Cancelar
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+
   if (syncing && doc) {
     const done = Math.min(syncIdx, lines.length);
     return (
@@ -307,6 +410,7 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
             </div>
           </div>
         )}
+        {transcribeBlock}
       </div>
     );
   }
@@ -355,6 +459,16 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
         <Button size="sm" variant="outline" className="h-8 border-[#3d415a] bg-[#1b1d29] text-[12px] text-[#c3c6d6] hover:bg-[#262939]" onClick={exportLrc}>
           <Download className="size-3.5" /> Exportar .lrc
         </Button>
+        {!transcribing && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 border-[#fbbf24]/40 text-[12px] text-[#fbbf24] hover:bg-[#fbbf24]/10"
+            onClick={() => void transcribeLyrics(fileId, { model: txModel, language: txLang || undefined })}
+          >
+            <Sparkles className="size-3.5" /> Transcrever novamente
+          </Button>
+        )}
         <Button
           size="sm"
           variant="ghost"
@@ -364,6 +478,8 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
           <Trash2 className="size-3.5" /> Remover
         </Button>
       </div>
+
+      {transcribing && transcribeBlock}
     </div>
   );
 }

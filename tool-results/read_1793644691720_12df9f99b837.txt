@@ -1,0 +1,599 @@
+     1→'use client';
+     2→
+     3→import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+     4→import { useStudio } from '@/lib/studio-store';
+     5→import type { FileItem, VariantKey } from '@/lib/types';
+     6→import { VARIANT_COLORS, VARIANT_LABELS, fmtTime } from '@/lib/types';
+     7→import { encodeWavBlob } from '@/lib/audio/decode';
+     8→import { encodeMp3Blob } from '@/lib/audio/mp3';
+     9→import { dspKaraoke } from '@/lib/audio/dsp';
+    10→import { pitchShift, timeStretch, resampleSpeed } from '@/lib/audio/pitch';
+    11→import { saveBlob } from '@/lib/save';
+    12→import type { LyricDoc } from '@/lib/lyrics';
+    13→import { activeLineIndex, toLrc } from '@/lib/lyrics';
+    14→import { Waveform, usePeaks } from './waveform';
+    15→import { Spectrogram } from './spectrogram';
+    16→import { LyricsPanel } from './lyrics-panel';
+    17→import { Button } from '@/components/ui/button';
+    18→import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+    19→import { Slider } from '@/components/ui/slider';
+    20→import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+    21→import { ScrollArea } from '@/components/ui/scroll-area';
+    22→import {
+    23→  Play, Pause, Square, Download, FileArchive, Volume2, VolumeX, Headphones, FlipHorizontal2, Gauge, Save, Waves, Captions,
+    24→} from 'lucide-react';
+    25→
+    26→// ------------------------------------------------------------------ utils
+    27→
+    28→function baseName(name: string): string {
+    29→  return name.replace(/\.[^.]+$/, '');
+    30→}
+    31→
+    32→// ------------------------------------------------------------------ player
+    33→
+    34→interface MixerState {
+    35→  gain: Record<string, number>;
+    36→  muted: Record<string, boolean>;
+    37→  solo: string | null;
+    38→}
+    39→
+    40→export function PlayerPanel() {
+    41→  const file = useStudio((s) => s.files.find((f) => f.id === s.selectedFileId) ?? null);
+    42→  const settings = useStudio((s) => s.settings);
+    43→  const ensureVariant = useStudio((s) => s.ensureVariant);
+    44→  const setCustomVariant = useStudio((s) => s.setCustomVariant);
+    45→  const addLog = useStudio((s) => s.addLog);
+    46→  const lyricsMap = useStudio((s) => s.lyrics);
+    47→  const lyricDoc: LyricDoc | undefined = file ? lyricsMap[file.id] : undefined;
+    48→
+    49→  const [mode, setMode] = useState<VariantKey | 'mixer'>('original');
+    50→  const [playing, setPlaying] = useState(false);
+    51→  const [position, setPosition] = useState(0);
+    52→  const [mixer, setMixer] = useState<MixerState>({ gain: {}, muted: {}, solo: null });
+    53→  const [specVariant, setSpecVariant] = useState<VariantKey>('original');
+    54→  const [pitch, setPitch] = useState(0);
+    55→  const [speed, setSpeed] = useState(100);
+    56→  const [speedPreserve, setSpeedPreserve] = useState(true);
+    57→  const [zipping, setZipping] = useState(false);
+    58→
+    59→  const ctxRef = useRef<AudioContext | null>(null);
+    60→  const sourcesRef = useRef<AudioBufferSourceNode[]>([]);
+    61→  const startRef = useRef(0); // ctx.currentTime - position
+    62→  const bufCacheRef = useRef(new Map<string, AudioBuffer>());
+    63→  const rafRef = useRef(0);
+    64→
+    65→  const fileId = file?.id ?? null;
+    66→
+    67→  // dados da variante ativa (declarado cedo: `duration` é usado nos callbacks abaixo)
+    68→  const activeData = useMemo(() => {
+    69→    if (!file || mode === 'mixer') return null;
+    70→    if (mode === 'original') return file.original;
+    71→    // Karaokê é puro e determinístico: deriva SEM setState durante o render
+    72→    // (chamar ensureVariant aqui dispara warning do React).
+    73→    if (mode === 'karaoke' && !file.variants.karaoke && file.variants.vocals) {
+    74→      return dspKaraoke(file.original, file.variants.vocals, settings.karaokeIntensity);
+    75→    }
+    76→    return ensureVariant(file.id, mode, settings.karaokeIntensity) ?? file.variants[mode] ?? null;
+    77→  }, [file, mode, settings.karaokeIntensity, ensureVariant]);
+    78→
+    79→  // duração da variante ativa (variantes com pitch/tempo têm duração própria)
+    80→  const duration = mode !== 'mixer' && activeData ? activeData.left.length / activeData.sampleRate : (file?.durationSec ?? 0);
+    81→
+    82→  // trocou de arquivo → para tudo e volta ao original
+    83→  useEffect(() => {
+    84→    stopSources();
+    85→    setPlaying(false);
+    86→    setPosition(0);
+    87→    setMode('original');
+    88→    setSpecVariant('original');
+    89→    bufCacheRef.current.clear();
+    90→     
+    91→  }, [fileId]);
+    92→
+    93→  const stopSources = () => {
+    94→    for (const s of sourcesRef.current) {
+    95→      try { s.onended = null; s.stop(); } catch { /* já parado */ }
+    96→    }
+    97→    sourcesRef.current = [];
+    98→  };
+    99→
+   100→  const getAudioBuffer = useCallback(
+   101→    (f: FileItem, v: VariantKey): AudioBuffer | null => {
+   102→      const key = `${f.id}:${v}:${f.karaokeCachedAt ?? ''}`;
+   103→      const cached = bufCacheRef.current.get(key);
+   104→      if (cached) return cached;
+   105→      const data =
+   106→        v === 'original' ? f.original : ensureVariant(f.id, v, settings.karaokeIntensity) ?? f.variants[v] ?? null;
+   107→      if (!data || data.left.length === 0) return null;
+   108→      const ctx = ctxRef.current;
+   109→      if (!ctx) return null;
+   110→      const buf = ctx.createBuffer(2, data.left.length, data.sampleRate);
+   111→      buf.copyToChannel(Float32Array.from(data.left), 0);
+   112→      buf.copyToChannel(Float32Array.from(data.right), 1);
+   113→      if (bufCacheRef.current.size > 5) bufCacheRef.current.clear();
+   114→      bufCacheRef.current.set(key, buf);
+   115→      return buf;
+   116→    },
+   117→    [ensureVariant, settings.karaokeIntensity]
+   118→  );
+   119→
+   120→  const stemsForMode = useCallback(
+   121→    (f: FileItem): VariantKey[] => {
+   122→      if (mode === 'mixer') {
+   123→        const stems: VariantKey[] = [];
+   124→        if (f.variants.vocals) stems.push('vocals');
+   125→        // A partição Vozes/Bateria/Baixo/Outros só é real no motor IA (Demucs);
+   126→        // no DSP os stems extras se sobrepõem — mixer fica com Vozes ⇄ Instrumental.
+   127→        if (f.variants.drums && f.engineUsed === 'ia') stems.push('drums');
+   128→        if (f.variants.bass && f.engineUsed === 'ia') stems.push('bass');
+   129→        if (f.variants.other && f.engineUsed === 'ia') stems.push('other');
+   130→        // Sem a partição real (motor DSP, ou IA sem "4 Stems"), o instrumental entra
+   131→        // no mixer para permitir mudo/solo real entre Vozes ⇄ Instrumental.
+   132→        if (f.variants.instrumental && !(f.variants.drums && f.engineUsed === 'ia')) stems.push('instrumental');
+   133→        return stems;
+   134→      }
+   135→      return [mode];
+   136→    },
+   137→    [mode]
+   138→  );
+   139→
+   140→  const startPlayback = useCallback(
+   141→    (offset: number, mixerOverride?: MixerState) => {
+   142→      if (!file) return;
+   143→      if (!ctxRef.current) ctxRef.current = new AudioContext();
+   144→      const ctx = ctxRef.current;
+   145→      void ctx.resume();
+   146→      stopSources();
+   147→
+   148→      const mx = mixerOverride ?? mixer;
+   149→      const variants = stemsForMode(file);
+   150→      const nodes: AudioBufferSourceNode[] = [];
+   151→      for (const v of variants) {
+   152→        const buf = getAudioBuffer(file, v);
+   153→        if (!buf) continue;
+   154→        const src = ctx.createBufferSource();
+   155→        src.buffer = buf;
+   156→        const g = ctx.createGain();
+   157→        let gainVal = 1;
+   158→        if (mode === 'mixer') {
+   159→          const m = mx.muted[v];
+   160→          const solo = mx.solo;
+   161→          gainVal = m || (solo && solo !== v) ? 0 : (mx.gain[v] ?? 1);
+   162→        }
+   163→        g.gain.value = gainVal;
+   164→        src.connect(g).connect(ctx.destination);
+   165→        src.start(0, Math.min(offset, Math.max(0, buf.duration - 0.01)));
+   166→        nodes.push(src);
+   167→      }
+   168→      if (!nodes.length) return;
+   169→      sourcesRef.current = nodes;
+   170→      startRef.current = ctx.currentTime - offset;
+   171→      setPlaying(true);
+   172→
+   173→      const primary = nodes[0];
+   174→      primary.onended = () => {
+   175→        const pos = ctx.currentTime - startRef.current;
+   176→        if (pos >= duration - 0.05) {
+   177→          setPlaying(false);
+   178→          setPosition(0);
+   179→        }
+   180→      };
+   181→
+   182→      const tick = () => {
+   183→        if (!ctxRef.current) return;
+   184→        const pos = ctxRef.current.currentTime - startRef.current;
+   185→        if (pos <= duration) setPosition(Math.max(0, pos));
+   186→        rafRef.current = requestAnimationFrame(tick);
+   187→      };
+   188→      cancelAnimationFrame(rafRef.current);
+   189→      rafRef.current = requestAnimationFrame(tick);
+   190→    },
+   191→    [file, getAudioBuffer, stemsForMode, mode, mixer, duration]
+   192→  );
+   193→
+   194→  const togglePlay = () => {
+   195→    if (!file || file.status !== 'concluido') return;
+   196→    if (playing) {
+   197→      stopSources();
+   198→      setPlaying(false);
+   199→      cancelAnimationFrame(rafRef.current);
+   200→    } else {
+   201→      startPlayback(position);
+   202→    }
+   203→  };
+   204→
+   205→  const stopAll = () => {
+   206→    stopSources();
+   207→    setPlaying(false);
+   208→    setPosition(0);
+   209→    cancelAnimationFrame(rafRef.current);
+   210→  };
+   211→
+   212→  const seek = (sec: number) => {
+   213→    setPosition(sec);
+   214→    if (playing) startPlayback(sec);
+   215→  };
+   216→
+   217→  const switchMode = (v: VariantKey | 'mixer') => {
+   218→    setMode(v);
+   219→    if (playing) startPlayback(position);
+   220→  };
+   221→
+   222→  // ---------------------------------------------------------------- download
+   223→
+   224→  const getVariantData = (f: FileItem, v: VariantKey) => {
+   225→    if (v === 'original') return f.original;
+   226→    return ensureVariant(f.id, v, settings.karaokeIntensity) ?? f.variants[v] ?? null;
+   227→  };
+   228→
+   229→  const downloadVariant = async (f: FileItem, v: VariantKey) => {
+   230→    const data = getVariantData(f, v);
+   231→    if (!data) return;
+   232→    const suffix = v === 'original' ? '' : `(${VARIANT_LABELS[v].toLowerCase()})`;
+   233→    const name = `${baseName(f.name)}${suffix ? `_${suffix}` : ''}`;
+   234→    addLog(`Exportando "${name}.${settings.format}"…`);
+   235→    if (settings.format === 'mp3') {
+   236→      const blob = encodeMp3Blob(data.left, data.right, data.sampleRate, settings.mp3Kbps);
+   237→      await saveBlob(blob, `${name}.mp3`);
+   238→    } else {
+   239→      const blob = encodeWavBlob([data.left, data.right], data.sampleRate);
+   240→      await saveBlob(blob, `${name}.wav`);
+   241→    }
+   242→    addLog(`"${name}.${settings.format}" salvo.`, 'ok');
+   243→  };
+   244→
+   245→  const downloadZip = async (f: FileItem) => {
+   246→    setZipping(true);
+   247→    try {
+   248→      const JSZip = (await import('jszip')).default;
+   249→      const zip = new JSZip();
+   250→      for (const v of f.available) {
+   251→        const data = getVariantData(f, v);
+   252→        if (!data) continue;
+   253→        const suffix = v === 'original' ? 'original' : VARIANT_LABELS[v].toLowerCase();
+   254→        if (settings.format === 'mp3') {
+   255→          zip.file(`${baseName(f.name)}_${suffix}.mp3`, encodeMp3Blob(data.left, data.right, data.sampleRate, settings.mp3Kbps));
+   256→        } else {
+   257→          zip.file(`${baseName(f.name)}_${suffix}.wav`, encodeWavBlob([data.left, data.right], data.sampleRate));
+   258→        }
+   259→      }
+   260→      addLog('Gerando ZIP com todos os stems…');
+   261→      // Legenda sincronizada acompanha o pacote, se existir
+   262→      const doc = lyricsMap[f.id];
+   263→      if (doc && doc.lines.length) zip.file(`${baseName(f.name)}.lrc`, toLrc(doc));
+   264→      const blob = await zip.generateAsync({ type: 'blob' });
+   265→      await saveBlob(blob, `${baseName(f.name)}_stems.zip`);
+   266→      addLog('ZIP salvo.', 'ok');
+   267→    } finally {
+   268→      setZipping(false);
+   269→    }
+   270→  };
+   271→
+   272→  // ---------------------------------------------------------------- render helpers
+   273→
+   274→  const peaks = usePeaks(activeData, `${fileId}:${mode}:${file?.karaokeCachedAt ?? ''}`);
+   275→  const originalPeaks = usePeaks(file?.original ?? null, `${fileId}:original`);
+   276→
+   277→  const abButtons: Array<VariantKey | 'mixer'> = useMemo(() => {
+   278→    if (!file) return ['original'];
+   279→    const list: Array<VariantKey | 'mixer'> = ['original'];
+   280→    for (const v of file.available) if (v !== 'original') list.push(v);
+   281→    if (file.available.filter((v) => v !== 'original' && v !== 'custom').length > 1) list.push('mixer');
+   282→    return list;
+   283→  }, [file]);
+   284→
+   285→  const mixerStems = useMemo(() => {
+   286→    if (!file) return [];
+   287→    const stems: VariantKey[] = [];
+   288→    if (file.variants.vocals) stems.push('vocals');
+   289→    // Partição real só no motor IA (ver comentário em stemsForMode).
+   290→    if (file.variants.drums && file.engineUsed === 'ia') stems.push('drums');
+   291→    if (file.variants.bass && file.engineUsed === 'ia') stems.push('bass');
+   292→    if (file.variants.other && file.engineUsed === 'ia') stems.push('other');
+   293→    // Sem a partição real (motor DSP, ou IA sem "4 Stems"), o instrumental entra
+   294→    // no mixer para permitir mudo/solo real entre Vozes ⇄ Instrumental.
+   295→    if (file.variants.instrumental && !(file.variants.drums && file.engineUsed === 'ia')) stems.push('instrumental');
+   296→    return stems;
+   297→  }, [file]);
+   298→
+   299→  const applyTools = () => {
+   300→    if (!file) return;
+   301→    const src = getVariantData(file, mode === 'mixer' ? 'original' : mode);
+   302→    if (!src) return;
+   303→    let out = src;
+   304→    const parts: string[] = [];
+   305→    if (pitch !== 0) {
+   306→      out = pitchShift(out, pitch);
+   307→      parts.push(`tom ${pitch > 0 ? '+' : ''}${pitch} st`);
+   308→    }
+   309→    if (speed !== 100) {
+   310→      const f = speed / 100;
+   311→      out = speedPreserve ? timeStretch(out, f) : resampleSpeed(out, f);
+   312→      parts.push(`velocidade ${speed}%${speedPreserve ? ' (tom preservado)' : ''}`);
+   313→    }
+   314→    if (!parts.length) return;
+   315→    // normaliza pico (o ganho fixo do pitch granular pode saturar quando aplicado em cadeia)
+   316→    let peak = 0;
+   317→    for (let i = 0; i < out.left.length; i++) {
+   318→      const a = Math.abs(out.left[i]);
+   319→      const b = Math.abs(out.right[i]);
+   320→      if (a > peak) peak = a;
+   321→      if (b > peak) peak = b;
+   322→    }
+   323→    if (peak > 0.98) {
+   324→      const g = 0.98 / peak;
+   325→      out = {
+   326→        left: out.left.map((v) => v * g),
+   327→        right: out.right.map((v) => v * g),
+   328→        sampleRate: out.sampleRate,
+   329→      };
+   330→    }
+   331→    setCustomVariant(file.id, out, `${VARIANT_LABELS[mode === 'mixer' ? 'original' : mode]} · ${parts.join(', ')}`);
+   332→  };
+   333→
+   334→  if (!file) {
+   335→    return (
+   336→      <div className="flex h-full min-h-64 flex-col items-center justify-center rounded-lg border border-[#313548] bg-[#232532] p-8 text-center">
+   337→        <Waves className="mb-3 size-10 text-[#3d415a]" />
+   338→        <p className="text-[14px] text-[#8f93a8]">Selecione um arquivo na fila para ouvir e baixar os stems.</p>
+   339→        <p className="mt-1 text-[12px] text-[#5b5f75]">Depois de processar, troque entre Original / Vozes / Instrumental ao vivo.</p>
+   340→      </div>
+   341→    );
+   342→  }
+   343→
+   344→  const done = file.status === 'concluido';
+   345→
+   346→  return (
+   347→    <div className="rounded-lg border border-[#313548] bg-[#232532]">
+   348→      <Tabs defaultValue="player" className="gap-0">
+   349→        <div className="flex items-center justify-between border-b border-[#313548] px-3 pt-2">
+   350→          <TabsList className="h-8 bg-transparent p-0">
+   351→            <TabsTrigger value="player" className="h-8 data-[state=active]:bg-[#2f3247] data-[state=active]:text-white text-[#8f93a8] text-[12px]">Player</TabsTrigger>
+   352→            <TabsTrigger value="lyrics" className="h-8 data-[state=active]:bg-[#2f3247] data-[state=active]:text-white text-[#8f93a8] text-[12px]">
+   353→              <Captions className="mr-1 inline size-3.5" /> Legendas{lyricDoc ? ' ●' : ''}
+   354→            </TabsTrigger>
+   355→            <TabsTrigger value="spec" className="h-8 data-[state=active]:bg-[#2f3247] data-[state=active]:text-white text-[#8f93a8] text-[12px]">Espectrograma</TabsTrigger>
+   356→            <TabsTrigger value="tools" className="h-8 data-[state=active]:bg-[#2f3247] data-[state=active]:text-white text-[#8f93a8] text-[12px]">Ferramentas</TabsTrigger>
+   357→            <TabsTrigger value="log" className="h-8 data-[state=active]:bg-[#2f3247] data-[state=active]:text-white text-[#8f93a8] text-[12px]">Log</TabsTrigger>
+   358→          </TabsList>
+   359→          <span className="hidden truncate pb-2 text-[12px] text-[#6c7089] sm:block" title={file.name}>{file.name}</span>
+   360→        </div>
+   361→
+   362→        {/* ------------------------------------------------ PLAYER */}
+   363→        <TabsContent value="player" className="mt-0 space-y-3 p-3">
+   364→          {/* A/B */}
+   365→          <div className="flex flex-wrap gap-1.5">
+   366→            {abButtons.map((v) => {
+   367→              const active = mode === v;
+   368→              const color = v === 'mixer' ? '#4ade80' : VARIANT_COLORS[v as VariantKey];
+   369→              return (
+   370→                <button
+   371→                  key={v}
+   372→                  type="button"
+   373→                  onClick={() => switchMode(v)}
+   374→                  disabled={!done && v !== 'original'}
+   375→                  className={`rounded-md border px-2.5 py-1 text-[12px] font-medium transition disabled:opacity-40 ${active ? 'border-transparent text-[#0d1117]' : 'border-[#3d415a] bg-[#1b1d29] text-[#c3c6d6] hover:bg-[#262939]'}`}
+   376→                  style={active ? { backgroundColor: color } : undefined}
+   377→                >
+   378→                  {v === 'mixer' ? 'Mixer' : VARIANT_LABELS[v as VariantKey]}
+   379→                </button>
+   380→              );
+   381→            })}
+   382→          </div>
+   383→
+   384→          {/* legenda karaokê ao vivo (só quando existe letra carregada) */}
+   385→          {lyricDoc && lyricDoc.lines.length > 0 && (
+   386→            <KaraokeOverlay doc={lyricDoc} position={position} />
+   387→          )}
+   388→
+   389→          <Waveform
+   390→            peaks={peaks}
+   391→            originalPeaks={originalPeaks}
+   392→            variant={mode === 'mixer' ? 'vocals' : (mode as VariantKey)}
+   393→            duration={duration}
+   394→            position={position}
+   395→            onSeek={seek}
+   396→          />
+   397→
+   398→          {/* transporte */}
+   399→          <div className="flex items-center gap-2">
+   400→            <Button size="icon" className="size-10 rounded-full bg-[#4ade80] text-[#0d1117] hover:bg-[#5ee894]" onClick={togglePlay} disabled={!done} aria-label={playing ? 'Pausar' : 'Tocar'}>
+   401→              {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
+   402→            </Button>
+   403→            <Button size="icon" variant="outline" className="size-9 rounded-full border-[#3d415a] text-[#c3c6d6] hover:bg-[#262939]" onClick={stopAll} disabled={!done} aria-label="Parar">
+   404→              <Square className="size-3.5 fill-current" />
+   405→            </Button>
+   406→            <span className="ml-1 font-mono text-[13px] text-[#c3c6d6]">{fmtTime(position)} <span className="text-[#6c7089]">/ {fmtTime(duration)}</span></span>
+   407→            <div className="flex-1" />
+   408→            {mode === 'mixer' && (
+   409→              <span className="flex items-center gap-1 text-[11px] text-[#8f93a8]"><Headphones className="size-3.5" /> mixer ao vivo</span>
+   410→            )}
+   411→          </div>
+   412→
+   413→          {/* mixer */}
+   414→          {mode === 'mixer' && mixerStems.length > 0 && (
+   415→            <div className="grid grid-cols-2 gap-2 rounded-md border border-[#313548] bg-[#1b1d29] p-3 sm:grid-cols-4">
+   416→              {mixerStems.map((v) => {
+   417→                const isMuted = mixer.muted[v] || (mixer.solo !== null && mixer.solo !== v);
+   418→                return (
+   419→                  <div key={v} className="space-y-1.5">
+   420→                    <div className="flex items-center justify-between">
+   421→                      <span className="text-[11px] font-medium" style={{ color: VARIANT_COLORS[v] }}>{VARIANT_LABELS[v]}</span>
+   422→                      <div className="flex gap-1">
+   423→                        <button
+   424→                          type="button"
+   425→                          onClick={() => {
+   426→                            const next: MixerState = { ...mixer, muted: { ...mixer.muted, [v]: !mixer.muted[v] } };
+   427→                            setMixer(next);
+   428→                            if (playing) startPlayback(position, next); // aplica na hora
+   429→                          }}
+   430→                          className={`rounded p-0.5 ${mixer.muted[v] ? 'text-[#f87171]' : 'text-[#6c7089] hover:text-[#c3c6d6]'}`}
+   431→                          aria-label={`Mudo ${VARIANT_LABELS[v]}`}
+   432→                        >
+   433→                          {mixer.muted[v] ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+   434→                        </button>
+   435→                        <button
+   436→                          type="button"
+   437→                          onClick={() => {
+   438→                            const next: MixerState = { ...mixer, solo: mixer.solo === v ? null : v };
+   439→                            setMixer(next);
+   440→                            if (playing) startPlayback(position, next); // aplica na hora
+   441→                          }}
+   442→                          className={`rounded px-1 text-[10px] font-bold ${mixer.solo === v ? 'bg-[#fbbf24] text-[#0d1117]' : 'text-[#6c7089] hover:text-[#c3c6d6]'}`}
+   443→                          aria-label={`Solo ${VARIANT_LABELS[v]}`}
+   444→                        >
+   445→                          S
+   446→                        </button>
+   447→                      </div>
+   448→                    </div>
+   449→                    <Slider
+   450→                      value={[mixer.gain[v] ?? 1]}
+   451→                      min={0}
+   452→                      max={1.5}
+   453→                      step={0.05}
+   454→                      disabled={isMuted}
+   455→                      onValueChange={([val]) => setMixer((m) => ({ ...m, gain: { ...m.gain, [v]: val } }))}
+   456→                      onValueCommit={() => { if (playing) startPlayback(position); }}
+   457→                      className="[&_[role=slider]]:border-[#4ade80] [&_[role=slider]]:bg-[#4ade80]"
+   458→                    />
+   459→                  </div>
+   460→                );
+   461→              })}
+   462→              <p className="col-span-2 text-[11px] leading-snug text-[#6c7089] sm:col-span-4">Mudo, solo e volume aplicam na hora enquanto toca.</p>
+   463→            </div>
+   464→          )}
+   465→
+   466→          {/* downloads */}
+   467→          {done && (
+   468→            <div className="flex flex-wrap items-center gap-1.5 border-t border-[#2b2e40] pt-3">
+   469→              <span className="mr-1 flex items-center text-[11px] font-bold uppercase tracking-wider text-[#8f93a8]">
+   470→                <Save className="mr-1 size-3.5" /> Baixar ({settings.format.toUpperCase()})
+   471→              </span>
+   472→              {file.available.map((v) => (
+   473→                <Button key={v} size="sm" variant="outline" className="h-7 border-[#3d415a] bg-[#1b1d29] px-2.5 text-[11px] text-[#c3c6d6] hover:bg-[#262939] hover:text-white" onClick={() => void downloadVariant(file, v)}>
+   474→                  <Download className="size-3" /> {VARIANT_LABELS[v]}
+   475→                </Button>
+   476→              ))}
+   477→              <Button size="sm" variant="outline" className="ml-auto h-7 border-[#4ade80]/40 px-2.5 text-[11px] text-[#4ade80] hover:bg-[#4ade80]/10" onClick={() => void downloadZip(file)} disabled={zipping}>
+   478→                <FileArchive className="size-3" /> {zipping ? 'Gerando…' : 'Baixar tudo (ZIP)'}
+   479→              </Button>
+   480→            </div>
+   481→          )}
+   482→        </TabsContent>
+   483→
+   484→        {/* ------------------------------------------------ LEGENDAS */}
+   485→        <TabsContent value="lyrics" className="mt-0 p-3">
+   486→          {file && <LyricsPanel fileId={file.id} />}
+   487→        </TabsContent>
+   488→
+   489→        {/* ------------------------------------------------ ESPECTROGRAMA */}
+   490→        <TabsContent value="spec" className="mt-0 space-y-3 p-3">
+   491→          <div className="flex items-center gap-2">
+   492→            <span className="text-[12px] text-[#8f93a8]">Variante:</span>
+   493→            <Select value={specVariant} onValueChange={(v) => setSpecVariant(v as VariantKey)}>
+   494→              <SelectTrigger className="h-8 w-44 border-[#3d415a] bg-[#1b1d29] text-[12px] text-[#d7d9e6]">
+   495→                <SelectValue />
+   496→              </SelectTrigger>
+   497→              <SelectContent className="border-[#3d415a] bg-[#232532] text-[#d7d9e6]">
+   498→                {file.available.map((v) => (
+   499→                  <SelectItem key={v} value={v}>{VARIANT_LABELS[v]}</SelectItem>
+   500→                ))}
+   501→              </SelectContent>
+   502→            </Select>
+   503→          </div>
+   504→          <SpecData data={done ? (getVariantData(file, specVariant) ?? null) : null} />
+   505→        </TabsContent>
+   506→
+   507→        {/* ------------------------------------------------ FERRAMENTAS */}
+   508→        <TabsContent value="tools" className="mt-0 space-y-4 p-3">
+   509→          <p className="text-[12px] leading-snug text-[#8f93a8]">
+   510→            Ferramentas aplicadas sobre <strong className="text-[#d7d9e6]">{mode === 'mixer' ? 'Original' : VARIANT_LABELS[mode as VariantKey]}</strong> — o resultado vira uma nova variante “Personalizada” tocável e baixável (igual ao Time Stretch / Change Pitch do UVR5).
+   511→          </p>
+   512→          <div>
+   513→            <div className="mb-1 flex items-center justify-between text-[12px] text-[#8f93a8]">
+   514→              <span className="flex items-center gap-1"><FlipHorizontal2 className="size-3.5" /> Alterar Tom (Pitch Shift)</span>
+   515→              <span className="font-mono text-[#d7d9e6]">{pitch > 0 ? '+' : ''}{pitch} semitons</span>
+   516→            </div>
+   517→            <Slider value={[pitch]} min={-12} max={12} step={1} onValueChange={([v]) => setPitch(v)} className="py-1 [&_[role=slider]]:border-[#4ade80] [&_[role=slider]]:bg-[#4ade80]" />
+   518→          </div>
+   519→          <div>
+   520→            <div className="mb-1 flex items-center justify-between text-[12px] text-[#8f93a8]">
+   521→              <span className="flex items-center gap-1"><Gauge className="size-3.5" /> Velocidade (Time Stretch)</span>
+   522→              <span className="font-mono text-[#d7d9e6]">{speed}%</span>
+   523→            </div>
+   524→            <Slider value={[speed]} min={50} max={150} step={5} onValueChange={([v]) => setSpeed(v)} className="py-1 [&_[role=slider]]:border-[#4ade80] [&_[role=slider]]:bg-[#4ade80]" />
+   525→            <label className="mt-2 flex w-fit items-center gap-2 text-[12px] text-[#c3c6d6]">
+   526→              <input type="checkbox" checked={speedPreserve} onChange={(e) => setSpeedPreserve(e.target.checked)} className="accent-[#4ade80]" />
+   527→              preservar o tom (phase-vocoder aproximado)
+   528→            </label>
+   529→          </div>
+   530→          <Button className="h-9 bg-[#4ade80] font-bold text-[#0d1117] hover:bg-[#5ee894]" onClick={applyTools} disabled={!done || (pitch === 0 && speed === 100)}>
+   531→            Aplicar ferramentas
+   532→          </Button>
+   533→        </TabsContent>
+   534→
+   535→        {/* ------------------------------------------------ LOG */}
+   536→        <TabsContent value="log" className="mt-0 p-3">
+   537→          <LogView />
+   538→        </TabsContent>
+   539→      </Tabs>
+   540→    </div>
+   541→  );
+   542→}
+   543→
+   544→function SpecData({ data }: { data: Parameters<typeof Spectrogram>[0]['data'] }) {
+   545→  return <Spectrogram data={data} />;
+   546→}
+   547→
+   548→/**
+   549→ * Legenda karaokê ao vivo: linha atual com preenchimento progressivo (estilo
+   550→ * karaokê) + próxima linha apagada. `position` vem do transporte do player;
+   551→ * `doc.offset` desloca a sincronia global.
+   552→ */
+   553→function KaraokeOverlay({ doc, position }: { doc: LyricDoc; position: number }) {
+   554→  const tEff = position + doc.offset;
+   555→  const idx = activeLineIndex(doc.lines, tEff);
+   556→  const cur = idx >= 0 ? doc.lines[idx] : null;
+   557→  const next = idx + 1 < doc.lines.length ? doc.lines[idx + 1] : null;
+   558→
+   559→  let pct = 1;
+   560→  if (cur && next && next.t > cur.t) {
+   561→    pct = Math.max(0, Math.min(1, (tEff - cur.t) / (next.t - cur.t)));
+   562→  }
+   563→
+   564→  const fillStyle: React.CSSProperties | undefined = cur
+   565→    ? {
+   566→        backgroundImage: `linear-gradient(90deg, #ffffff ${pct * 100}%, #63667c ${pct * 100}%)`,
+   567→        WebkitBackgroundClip: 'text',
+   568→        backgroundClip: 'text',
+   569→        color: 'transparent',
+   570→      }
+   571→    : undefined;
+   572→
+   573→  return (
+   574→    <div
+   575→      className="flex min-h-14 flex-col items-center justify-center rounded-md border border-[#313548] bg-[#14151f] px-3 py-2 text-center"
+   576→      aria-live="polite"
+   577→      aria-label="Legenda karaokê"
+   578→    >
+   579→      <p className="min-h-6 text-[15px] font-semibold leading-snug" style={cur ? fillStyle : { color: '#63667c' }}>
+   580→        {cur?.text ?? next?.text ?? '♪'}
+   581→      </p>
+   582→      <p className="mt-0.5 min-h-4 text-[12px] text-[#4b4f66]">{cur && next ? next.text : ''}</p>
+   583→    </div>
+   584→  );
+   585→}
+   586→
+   587→export function LogView() {
+   588→  const logs = useStudio((s) => s.logs);
+   589→  return (
+   590→    <ScrollArea className="h-48 rounded-md border border-[#313548] bg-[#14151f] p-2 font-mono text-[11px] leading-relaxed">
+   591→      {logs.map((l, i) => (
+   592→        <p key={i} className={l.level === 'error' ? 'text-[#f87171]' : l.level === 'warn' ? 'text-[#fbbf24]' : l.level === 'ok' ? 'text-[#4ade80]' : 'text-[#8f93a8]'}>
+   593→          <span className="text-[#4b4f66]">[{l.t}]</span> {l.msg}
+   594→        </p>
+   595→      ))}
+   596→    </ScrollArea>
+   597→  );
+   598→}
+   599→

@@ -549,6 +549,9 @@ function SpecData({ data }: { data: Parameters<typeof Spectrogram>[0]['data'] })
  * Legenda karaokê ao vivo: linha atual com preenchimento progressivo (estilo
  * karaokê) + próxima linha apagada. `position` vem do transporte do player;
  * `doc.offset` desloca a sincronia global.
+ *
+ * Com palavras cronometradas (transcrição Whisper), o preenchimento é
+ * palavra a palavra — como no karaokê tradicional.
  */
 function KaraokeOverlay({ doc, position }: { doc: LyricDoc; position: number }) {
   const tEff = position + doc.offset;
@@ -556,6 +559,43 @@ function KaraokeOverlay({ doc, position }: { doc: LyricDoc; position: number }) 
   const cur = idx >= 0 ? doc.lines[idx] : null;
   const next = idx + 1 < doc.lines.length ? doc.lines[idx + 1] : null;
 
+  const container =
+    'flex min-h-14 flex-col items-center justify-center rounded-md border border-[#313548] bg-[#14151f] px-3 py-2 text-center';
+
+  // ---- karaokê palavra a palavra
+  const words = cur?.words;
+  if (cur && words && words.length) {
+    return (
+      <div className={container} aria-live="polite" aria-label="Legenda karaokê">
+        <p className="min-h-6 text-[15px] font-semibold leading-snug">
+          {words.map((w, i) => {
+            const wStart = w.t;
+            const nextWordT = i + 1 < words.length ? words[i + 1].t : (next?.t ?? wStart + 0.5);
+            const wEnd = Math.max(wStart + 0.12, Math.min(nextWordT, wStart + 1.5));
+            const pct = Math.max(0, Math.min(1, (tEff - wStart) / (wEnd - wStart)));
+            const fill =
+              pct >= 1
+                ? { color: '#ffffff' }
+                : {
+                    backgroundImage: `linear-gradient(90deg, #ffffff ${pct * 100}%, #63667c ${pct * 100}%)`,
+                    WebkitBackgroundClip: 'text',
+                    backgroundClip: 'text',
+                    color: 'transparent',
+                  };
+            return (
+              <span key={i} style={fill}>
+                {w.text}
+                {i + 1 < words.length ? ' ' : ''}
+              </span>
+            );
+          })}
+        </p>
+        <p className="mt-0.5 min-h-4 text-[12px] text-[#4b4f66]">{next?.text ?? ''}</p>
+      </div>
+    );
+  }
+
+  // ---- preenchimento por linha (letras importadas/marcadas manualmente)
   let pct = 1;
   if (cur && next && next.t > cur.t) {
     pct = Math.max(0, Math.min(1, (tEff - cur.t) / (next.t - cur.t)));
@@ -571,11 +611,7 @@ function KaraokeOverlay({ doc, position }: { doc: LyricDoc; position: number }) 
     : undefined;
 
   return (
-    <div
-      className="flex min-h-14 flex-col items-center justify-center rounded-md border border-[#313548] bg-[#14151f] px-3 py-2 text-center"
-      aria-live="polite"
-      aria-label="Legenda karaokê"
-    >
+    <div className={container} aria-live="polite" aria-label="Legenda karaokê">
       <p className="min-h-6 text-[15px] font-semibold leading-snug" style={cur ? fillStyle : { color: '#63667c' }}>
         {cur?.text ?? next?.text ?? '♪'}
       </p>

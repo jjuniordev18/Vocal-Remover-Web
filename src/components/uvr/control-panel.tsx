@@ -182,7 +182,10 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
         )}
         {s.settings.engine === 'dsp' && (
           <p className="text-[12px] leading-snug text-[#8f93a8]">
-            Extrai a voz (canal central em banda larga) e gera o instrumental por crossover de bandas — baixo, bateria e imagem estéreo ficam intactos. Imediato e sem download; para qualidade máxima use o motor IA.
+            Extrai a voz (canal central em banda larga) e gera o instrumental por crossover de bandas — baixo, bateria e imagem estéreo ficam intactos. Imediato e sem download.{' '}
+            <span className="text-[#fbbf24]">
+              Importante: em músicas ao vivo ou mixagens quase mono, o DSP perde a voz — nesses casos use o motor IA (Demucs), que separa de verdade.
+            </span>
           </p>
         )}
       </Group>
