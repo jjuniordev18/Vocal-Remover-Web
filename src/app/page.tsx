@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useStudio } from '@/lib/studio-store';
+import { installErrorTrap } from '@/lib/error-trap';
 import { LandingHero } from '@/components/uvr/landing-hero';
 import { ControlPanel } from '@/components/uvr/control-panel';
 import { FileQueue } from '@/components/uvr/file-queue';
@@ -15,10 +16,17 @@ import { AudioLines, Info, UploadCloud } from 'lucide-react';
 
 export default function Home() {
   const addFiles = useStudio((s) => s.addFiles);
+  const addLog = useStudio((s) => s.addLog);
   const [dragOver, setDragOver] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const dragCount = useRef(0);
+
+  // Rede de segurança: qualquer erro não tratado aparece no painel de registro
+  // (nada falha mais em silêncio — sem isso a fila simplesmente "não anda").
+  useEffect(() => {
+    installErrorTrap(addLog);
+  }, [addLog]);
 
   // Drag & drop na janela inteira
   useEffect(() => {
@@ -59,7 +67,7 @@ export default function Home() {
           <AudioLines className="size-6 text-[#4ade80]" />
           <div className="flex items-baseline gap-2">
             <span className="text-[15px] font-black uppercase tracking-wide text-white">Vocal Remover Web</span>
-            <span className="rounded bg-[#232532] px-1.5 py-0.5 text-[10px] font-bold text-[#8f93a8]">v1.0</span>
+            <span className="rounded bg-[#232532] px-1.5 py-0.5 text-[10px] font-bold text-[#8f93a8]">v2.2</span>
           </div>
           <div className="flex-1" />
           <Button size="sm" variant="outline" className="h-8 border-[#3d415a] bg-transparent text-[12px] text-[#c3c6d6] hover:bg-[#232532] hover:text-white" onClick={() => setDownloadsOpen(true)}>

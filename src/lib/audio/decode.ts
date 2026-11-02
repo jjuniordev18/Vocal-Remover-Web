@@ -12,7 +12,20 @@ export async function decodeToStereo44k(
     (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const ctx = new AC();
   try {
-    const decoded = await ctx.decodeAudioData(data);
+    // Compat: Safari antigo e alguns WebViews só implementam a forma com
+    // callbacks (a promise pode não existir/nunca resolver). Usamos os dois
+    // caminhos com guarda de "settled" — funciona em qualquer navegador.
+    const decoded = await new Promise<AudioBuffer>((resolve, reject) => {
+      let settled = false;
+      const ok = (b: AudioBuffer) => { if (!settled) { settled = true; resolve(b); } };
+      const fail = (err: unknown) => { if (!settled) { settled = true; reject(err instanceof Error ? err : new Error(String(err))); } };
+      try {
+        const p = ctx.decodeAudioData(data, ok, fail) as unknown as Promise<AudioBuffer> | undefined;
+        if (p && typeof p.then === 'function') p.then(ok, fail);
+      } catch (syncErr) {
+        fail(syncErr);
+      }
+    });
     const chL = decoded.getChannelData(0);
     const chR = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : chL;
 

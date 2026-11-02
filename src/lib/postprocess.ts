@@ -66,8 +66,11 @@ export async function postProcessAsync(
 ): Promise<StereoData> {
   const fs = data.sampleRate;
   const n = data.left.length;
-  const left = Float32Array.from(data.left);
-  const right = Float32Array.from(data.right);
+  // In-place: os buffers chegam sempre frescos (saída de dspSeparateAsync /
+  // sumInstrumental) e ninguém mais os referencia — filtrar direto economiza
+  // ~2× a duração da música em RAM (crítico em celulares com músicas longas).
+  const left = data.left;
+  const right = data.right;
   const chunk = Math.max(1024, Math.floor((opts.chunkSec ?? 1) * fs));
   let lastYield = performance.now();
   const stopErr = () => new Error(opts.shouldStop?.() === 'cancel' ? '__CANCEL__' : '__PAUSE__');

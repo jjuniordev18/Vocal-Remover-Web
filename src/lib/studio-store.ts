@@ -60,8 +60,14 @@ interface StudioState {
 // Flags de controle da fila (fora do estado p/ não causar re-render)
 const ctrl = { pause: false, cancel: false };
 
+// Marcador de build — aparece no log inicial. Se o navegador do usuário estiver
+// com bundle antigo em cache, o log não mostrará esta versão (diagnóstico rápido).
+export const APP_BUILD = 'v2.2.0';
+
 // Debounce da re-fila automática (evita reprocessar a cada tick de um slider)
 let reprocessTimer: ReturnType<typeof setTimeout> | null = null;
+// Ajuste mudou DURANTE o processamento → refaz a separação ao terminar a fila.
+let reprocessPending = false;
 const REPROCESS_DEBOUNCE_MS = 600;
 
 function now(): string {
@@ -108,19 +114,30 @@ function scheduleReprocess(): void {
   reprocessTimer = setTimeout(() => {
     reprocessTimer = null;
     const st = useStudio.getState();
-    if (st.isProcessing) return; // a fila atual será drenada ao final
     const hasDone = st.files.some((f) => f.status === 'concluido');
     if (!hasDone) return;
-    useStudio.setState((s) => ({
-      files: s.files.map((f) =>
-        f.status === 'concluido'
-          ? { ...f, status: 'fila', progress: 0, etaSec: null, statusText: 'Ajustes alterados' }
-          : f
-      ),
-    }));
-    st.addLog('Ajustes alterados — arquivos concluídos voltaram para a fila para refazer a separação.', 'info');
+    if (st.isProcessing) {
+      // Antes o ajuste era simplesmente ENGOLIDO aqui (o timer abortava e nada
+      // acontecia — ex.: ativar Karaokê durante o processamento não gerava a
+      // variante). Agora fica pendente e a fila refaz ao terminar.
+      reprocessPending = true;
+      return;
+    }
+    reenqueueDone();
     if (useStudio.getState().settings.autoProcess) void useStudio.getState().startProcessing();
   }, REPROCESS_DEBOUNCE_MS);
+}
+
+/** Marca os concluídos como "fila" com o motivo "Ajustes alterados". */
+function reenqueueDone(): void {
+  useStudio.setState((s) => ({
+    files: s.files.map((f) =>
+      f.status === 'concluido'
+        ? { ...f, status: 'fila', progress: 0, etaSec: null, statusText: 'Ajustes alterados' }
+        : f
+    ),
+  }));
+  useStudio.getState().addLog('Ajustes alterados — arquivos concluídos voltaram para a fila para refazer a separação.', 'info');
 }
 
 /** Inicia o processamento automaticamente (se o ajuste estiver ativo e a fila livre). */
@@ -139,7 +156,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   isProcessing: false,
   globalProgress: { done: 0, total: 0 },
   logs: [
-    { t: now(), msg: 'Vocal Remover Web iniciado. Nenhum áudio sai do seu dispositivo.', level: 'ok' },
+    { t: now(), msg: `Vocal Remover Web iniciado — build ${APP_BUILD}. Nenhum áudio sai do seu dispositivo.`, level: 'ok' },
   ],
   model: { status: 'nao-baixado', pct: 0, loadedMB: 0, totalMB: 0 },
   outDirName: null,
@@ -157,6 +174,8 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   addLog: (msg, level = 'info') =>
     set((s) => ({ logs: [...s.logs.slice(-300), { t: now(), msg, level }] })),
+
+  /* nota: reprocessPending é consumido dentro de startProcessing (ver loop abaixo) */
 
   selectFile: (id) => set({ selectedFileId: id }),
 
@@ -197,7 +216,14 @@ export const useStudio = create<StudioState>((set, get) => ({
         if (dur > 360) {
           get().addLog(`Aviso: "${f.name}" tem mais de 6 min — no motor IA o tempo pode ser longo. Considere o Modo Amostra (30 s).`, 'warn');
         }
-        maybeAutoStart();
+        try {
+          maybeAutoStart();
+        } catch (autoErr) {
+          // Se o disparo automático falhar, o arquivo ficava "Na fila" para sempre
+          // sem explicação — agora o motivo aparece no registro.
+          const m = autoErr instanceof Error ? autoErr.message : String(autoErr);
+          get().addLog(`Falha ao iniciar o processamento automático: ${m}. Clique em “Iniciar Processamento”.`, 'error');
+        }
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         set((s) => ({
@@ -386,54 +412,90 @@ export const useStudio = create<StudioState>((set, get) => ({
     let okCount = 0;
     let firstPass = true;
 
+    // Watchdog: se o progresso não mudar por >60 s (aba em segundo plano suspensa,
+    // download travado, etc.) avisa no registro — antes o usuário via só "não separa".
+    let lastSig = '';
+    let lastSigAt = Date.now();
+    let stalledWarned = false;
+    const watchdog = setInterval(() => {
+      const st = get();
+      if (!st.isProcessing) return;
+      const cur = st.files.find((f) => f.status === 'processando');
+      const modelPart = st.model.status === 'baixando' ? `|mdl:${st.model.pct}` : '';
+      const sig = `${cur?.id ?? ''}|${cur ? `${cur.progress.toFixed(3)}${cur.statusText}` : ''}${modelPart}`;
+      if (sig !== lastSig) {
+        lastSig = sig;
+        lastSigAt = Date.now();
+        stalledWarned = false;
+        return;
+      }
+      if (!stalledWarned && Date.now() - lastSigAt > 60000) {
+        stalledWarned = true;
+        const where = cur ? `em “${cur.statusText}”` : 'no download do modelo';
+        get().addLog(`Atenção: o processamento está sem avançar há mais de 1 minuto (${where}). Mantenha a aba visível — navegadores suspendem abas em segundo plano. Se não avançar, cancele e recomece.`, 'warn');
+      }
+    }, 5000);
+
     // Loop externo: drena a fila — arquivos adicionados (ou re-enfileirados por
     // mudança de ajustes) durante a execução também são processados.
-    while (!ctrl.cancel) {
-      const queue = get().files.filter((f) => {
-        if (f.status === 'fila' || f.status === 'pausado') return true;
-        return firstPass && f.status === 'erro' && f.original.left.length > 0;
-      });
-      firstPass = false;
-      if (!queue.length) break;
-
-      total = Math.max(total, done + queue.length);
-      set((s) => ({ globalProgress: { done, total } }));
-
-      for (const file of queue) {
-        if (ctrl.cancel) break;
-        while (ctrl.pause && !ctrl.cancel) {
-          await new Promise((r) => setTimeout(r, 300));
-        }
-        if (ctrl.cancel) break;
-
-        try {
-          await processOne(file.id, set, get);
-          okCount++;
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          if (msg === '__CANCEL__') break;
-          set((s) => ({
-            files: s.files.map((f) => (f.id === file.id ? { ...f, status: 'pausado', statusText: 'Pausado' } : f)),
-          }));
-          if (msg === '__PAUSE__') {
-            get().addLog(`"${file.name}" pausado. Clique em Iniciar Processamento para continuar.`, 'warn');
-          } else {
-            set((s) => ({
-              files: s.files.map((f) =>
-                f.id === file.id ? { ...f, status: 'erro', statusText: 'Erro', error: msg } : f
-              ),
-            }));
-            get().addLog(`Erro ao processar "${file.name}": ${msg}`, 'error');
-            toast({
-              title: `Erro ao processar "${file.name}"`,
-              description: msg,
-              variant: 'destructive',
-            });
+    try {
+      while (!ctrl.cancel) {
+        const queue = get().files.filter((f) => {
+          if (f.status === 'fila' || f.status === 'pausado') return true;
+          return firstPass && f.status === 'erro' && f.original.left.length > 0;
+        });
+        firstPass = false;
+        if (!queue.length) {
+          // Ajuste de separação mudou enquanto a fila rodava → refaz agora.
+          if (reprocessPending && !ctrl.cancel) {
+            reprocessPending = false;
+            reenqueueDone();
+            continue;
           }
+          break;
         }
-        done++;
+
+        total = Math.max(total, done + queue.length);
         set((s) => ({ globalProgress: { done, total } }));
+
+        for (const file of queue) {
+          if (ctrl.cancel) break;
+          while (ctrl.pause && !ctrl.cancel) {
+            await new Promise((r) => setTimeout(r, 300));
+          }
+          if (ctrl.cancel) break;
+
+          try {
+            await processOne(file.id, set, get);
+            okCount++;
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            if (msg === '__CANCEL__') break;
+            set((s) => ({
+              files: s.files.map((f) => (f.id === file.id ? { ...f, status: 'pausado', statusText: 'Pausado' } : f)),
+            }));
+            if (msg === '__PAUSE__') {
+              get().addLog(`"${file.name}" pausado. Clique em Iniciar Processamento para continuar.`, 'warn');
+            } else {
+              set((s) => ({
+                files: s.files.map((f) =>
+                  f.id === file.id ? { ...f, status: 'erro', statusText: 'Erro', error: msg } : f
+                ),
+              }));
+              get().addLog(`Erro ao processar "${file.name}": ${msg}`, 'error');
+              toast({
+                title: `Erro ao processar "${file.name}"`,
+                description: msg,
+                variant: 'destructive',
+              });
+            }
+          }
+          done++;
+          set((s) => ({ globalProgress: { done, total } }));
+        }
       }
+    } finally {
+      clearInterval(watchdog);
     }
 
     set({ isProcessing: false });
