@@ -1,0 +1,471 @@
+'use client';
+
+import { create } from 'zustand';
+import type { FileItem, Settings, StereoData, VariantKey } from '@/lib/types';
+import { DEFAULT_SETTINGS } from '@/lib/types';
+import { decodeToStereo44k, generateDemoBuffers, buffersToWavFile } from '@/lib/audio/decode';
+import { dspSeparate, dspKaraoke } from '@/lib/audio/dsp';
+import { postProcess, sumInstrumental } from '@/lib/postprocess';
+import { separateDemucs } from '@/lib/inference/demucs';
+import { getCachedModel, downloadModel } from '@/lib/inference/model-cache';
+
+export interface LogEntry {
+  t: string;
+  msg: string;
+  level: 'info' | 'warn' | 'error' | 'ok';
+}
+
+interface ModelState {
+  status: 'nao-baixado' | 'baixando' | 'pronto' | 'erro';
+  pct: number;
+  loadedMB: number;
+  totalMB: number;
+  error?: string;
+}
+
+interface StudioState {
+  settings: Settings;
+  files: FileItem[];
+  selectedFileId: string | null;
+  isProcessing: boolean;
+  globalProgress: { done: number; total: number };
+  logs: LogEntry[];
+  model: ModelState;
+  outDirName: string | null;
+
+  setSettings: (patch: Partial<Settings>) => void;
+  addLog: (msg: string, level?: LogEntry['level']) => void;
+  selectFile: (id: string | null) => void;
+  addFiles: (files: File[]) => Promise<void>;
+  addDemo: () => Promise<void>;
+  removeFile: (id: string) => void;
+  clearFinished: () => void;
+  setOutDirName: (name: string | null) => void;
+
+  startProcessing: () => Promise<void>;
+  pauseProcessing: () => void;
+  cancelProcessing: () => void;
+
+  downloadModelNow: () => Promise<boolean>;
+  setModelStatus: (patch: Partial<ModelState>) => void;
+
+  /** Garante que a variante existe (derivando instrumental/karaokê sob demanda). */
+  ensureVariant: (fileId: string, key: VariantKey, karaokeIntensity?: number) => StereoData | null;
+
+  /** Grava o resultado das ferramentas (tom/velocidade) como variante "custom". */
+  setCustomVariant: (fileId: string, data: StereoData, label: string) => void;
+}
+
+// Flags de controle da fila (fora do estado p/ não causar re-render)
+const ctrl = { pause: false, cancel: false };
+
+function now(): string {
+  return new Date().toLocaleTimeString('pt-BR', { hour12: false });
+}
+
+function chunkSecondsFromSegment(seg: number): number {
+  // 32→~4,6 s … 256→~9 s … 772→~19,5 s (afeta memória/latência do janelamento)
+  return 4 + seg * 0.02;
+}
+
+export const useStudio = create<StudioState>((set, get) => ({
+  settings: { ...DEFAULT_SETTINGS },
+  files: [],
+  selectedFileId: null,
+  isProcessing: false,
+  globalProgress: { done: 0, total: 0 },
+  logs: [
+    { t: now(), msg: 'Vocal Remover Web iniciado. Nenhum áudio sai do seu dispositivo.', level: 'ok' },
+  ],
+  model: { status: 'nao-baixado', pct: 0, loadedMB: 0, totalMB: 0 },
+  outDirName: null,
+
+  setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
+
+  addLog: (msg, level = 'info') =>
+    set((s) => ({ logs: [...s.logs.slice(-300), { t: now(), msg, level }] })),
+
+  selectFile: (id) => set({ selectedFileId: id }),
+
+  addFiles: async (files) => {
+    for (const f of files) {
+      const id = crypto.randomUUID();
+      const item: FileItem = {
+        id,
+        name: f.name,
+        sizeBytes: f.size,
+        durationSec: 0,
+        status: 'fila',
+        progress: 0,
+        etaSec: null,
+        statusText: 'Decodificando…',
+        original: { left: new Float32Array(0), right: new Float32Array(0), sampleRate: 44100 },
+        variants: {},
+        available: ['original'],
+      };
+      set((s) => ({ files: [...s.files, item], selectedFileId: s.selectedFileId ?? id }));
+      try {
+        const buf = await f.arrayBuffer();
+        const decoded = await decodeToStereo44k(buf, f.name);
+        const dur = decoded.durationSec;
+        set((s) => ({
+          files: s.files.map((it) =>
+            it.id === id
+              ? {
+                  ...it,
+                  durationSec: dur,
+                  original: { left: decoded.left, right: decoded.right, sampleRate: decoded.sampleRate },
+                  statusText: 'Na fila',
+                }
+              : it
+          ),
+        }));
+        get().addLog(`"${f.name}" carregado — ${dur.toFixed(1)} s, ${f.name.split('.').pop()?.toUpperCase()}`, 'ok');
+        if (dur > 360) {
+          get().addLog(`Aviso: "${f.name}" tem mais de 6 min — no motor IA o tempo pode ser longo. Considere o Modo Amostra (30 s).`, 'warn');
+        }
+      } catch (e) {
+        set((s) => ({
+          files: s.files.map((it) =>
+            it.id === id
+              ? { ...it, status: 'erro', statusText: 'Erro', error: 'Formato não suportado ou arquivo corrompido' }
+              : it
+          ),
+        }));
+        get().addLog(`Erro ao decodificar "${f.name}": formato não suportado?`, 'error');
+      }
+    }
+  },
+
+  addDemo: async () => {
+    const id = crypto.randomUUID();
+    const { left, right } = generateDemoBuffers();
+    const dur = left.length / 44100;
+    const item: FileItem = {
+      id,
+      name: 'tom-de-demonstracao.wav',
+      sizeBytes: left.length * 4,
+      durationSec: dur,
+      status: 'fila',
+      progress: 0,
+      etaSec: null,
+      statusText: 'Na fila',
+      original: { left, right, sampleRate: 44100 },
+      variants: {},
+      available: ['original'],
+    };
+    set((s) => ({ files: [...s.files, item], selectedFileId: id }));
+    get().addLog('Tom de demonstração gerado (voz central + backing lateral + baixo + percussão).', 'ok');
+  },
+
+  removeFile: (id) =>
+    set((s) => {
+      const files = s.files.filter((f) => f.id !== id);
+      return { files, selectedFileId: s.selectedFileId === id ? (files[0]?.id ?? null) : s.selectedFileId };
+    }),
+
+  clearFinished: () =>
+    set((s) => {
+      const files = s.files.filter((f) => f.status !== 'concluido');
+      return { files, selectedFileId: files.some((f) => f.id === s.selectedFileId) ? s.selectedFileId : (files[0]?.id ?? null) };
+    }),
+
+  setOutDirName: (name) => set({ outDirName: name }),
+
+  pauseProcessing: () => {
+    ctrl.pause = true;
+    get().addLog('Pausa solicitada — concluindo o segmento atual…', 'warn');
+  },
+
+  cancelProcessing: () => {
+    ctrl.cancel = true;
+    get().addLog('Cancelamento solicitado…', 'warn');
+  },
+
+  setModelStatus: (patch) => set((s) => ({ model: { ...s.model, ...patch } })),
+
+  downloadModelNow: async () => {
+    const st = get().model;
+    if (st.status === 'pronto') return true;
+    if (st.status === 'baixando') return false;
+
+    const cached = await getCachedModel();
+    if (cached) {
+      set({ model: { status: 'pronto', pct: 100, loadedMB: cached.byteLength / 1048576, totalMB: cached.byteLength / 1048576 } });
+      get().addLog('Modelo HTDemucs encontrado em cache — pronto para uso.', 'ok');
+      return true;
+    }
+
+    set({ model: { status: 'baixando', pct: 0, loadedMB: 0, totalMB: 0 } });
+    get().addLog('Baixando modelo HTDemucs ONNX (~164 MB) do Hugging Face…');
+    try {
+      const buf = await downloadModel((loadedMB, totalMB, pct) => {
+        set({ model: { status: 'baixando', pct, loadedMB, totalMB } });
+      });
+      set({ model: { status: 'pronto', pct: 100, loadedMB: buf.byteLength / 1048576, totalMB: buf.byteLength / 1048576 } });
+      get().addLog(`Modelo baixado e salvo em cache (${(buf.byteLength / 1048576).toFixed(0)} MB). Próximas visitas não baixam de novo.`, 'ok');
+      return true;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Falha desconhecida';
+      set({ model: { status: 'erro', pct: 0, loadedMB: 0, totalMB: 0, error: msg } });
+      get().addLog(`Erro ao baixar o modelo: ${msg}`, 'error');
+      return false;
+    }
+  },
+
+  ensureVariant: (fileId, key, karaokeIntensity) => {
+    const file = get().files.find((f) => f.id === fileId);
+    if (!file) return null;
+    if (key === 'original') return file.original;
+    if (file.variants[key]) return file.variants[key]!;
+    const fs = file.original.sampleRate;
+
+    if (key === 'instrumental') {
+      const parts: StereoData[] = [];
+      if (file.variants.drums && file.variants.bass && file.variants.other) {
+        parts.push(file.variants.drums, file.variants.bass, file.variants.other);
+      } else if (file.variants.vocals) {
+        const n = file.original.left.length;
+        const left = new Float32Array(n);
+        const right = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          left[i] = file.original.left[i] - file.variants.vocals.left[i];
+          right[i] = file.original.right[i] - file.variants.vocals.right[i];
+        }
+        parts.push({ left, right, sampleRate: fs });
+      }
+      if (!parts.length) return null;
+      const inst = sumInstrumental(parts, fs);
+      set((s) => ({
+        files: s.files.map((f) => (f.id === fileId ? { ...f, variants: { ...f.variants, instrumental: inst } } : f)),
+      }));
+      return inst;
+    }
+
+    if (key === 'karaoke') {
+      if (!file.variants.vocals) return null;
+      const intensity = karaokeIntensity ?? get().settings.karaokeIntensity;
+      const kar = dspKaraoke(file.original, file.variants.vocals, intensity);
+      set((s) => ({
+        files: s.files.map((f) =>
+          f.id === fileId ? { ...f, variants: { ...f.variants, karaoke: kar }, karaokeCachedAt: intensity } : f
+        ),
+      }));
+      return kar;
+    }
+    return null;
+  },
+
+  setCustomVariant: (fileId, data, label) => {
+    set((s) => ({
+      files: s.files.map((f) =>
+        f.id === fileId
+          ? {
+              ...f,
+              variants: { ...f.variants, custom: data },
+              available: Array.from(new Set([...f.available, 'custom' as VariantKey])),
+              statusText: label,
+            }
+          : f
+      ),
+    }));
+    get().addLog(`Nova variante criada: ${label}`, 'ok');
+  },
+
+  startProcessing: async () => {
+    const st = get();
+    if (st.isProcessing) return;
+    const queue = st.files.filter((f) => f.status === 'fila' || f.status === 'pausado' || f.status === 'erro');
+    if (!queue.length) {
+      st.addLog('Nenhum arquivo na fila. Adicione músicas primeiro.', 'warn');
+      return;
+    }
+
+    const settings = st.settings;
+    ctrl.pause = false;
+    ctrl.cancel = false;
+    set({ isProcessing: true, globalProgress: { done: 0, total: queue.length } });
+
+    if (settings.engine === 'ia') {
+      st.addLog('Motor selecionado: IA — Demucs (HTDemucs 4 stems).');
+      const ok = await get().downloadModelNow();
+      if (!ok) {
+        set({ isProcessing: false });
+        get().addLog('Processamento cancelado: o modelo de IA não está disponível. Tente o motor Rápido (DSP).', 'error');
+        return;
+      }
+    } else {
+      get().addLog('Motor selecionado: Rápido — DSP (separação por canal central, sem download).');
+    }
+
+    let done = 0;
+    for (const file of queue) {
+      if (ctrl.cancel) break;
+      while (ctrl.pause && !ctrl.cancel) {
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      if (ctrl.cancel) break;
+
+      try {
+        await processOne(file.id, set, get);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (msg === '__CANCEL__') break;
+        set((s) => ({
+          files: s.files.map((f) => (f.id === file.id ? { ...f, status: 'pausado', statusText: 'Pausado' } : f)),
+        }));
+        if (msg === '__PAUSE__') {
+          get().addLog(`"${file.name}" pausado. Clique em Iniciar Processamento para continuar.`, 'warn');
+        } else {
+          set((s) => ({
+            files: s.files.map((f) =>
+              f.id === file.id ? { ...f, status: 'erro', statusText: 'Erro', error: msg } : f
+            ),
+          }));
+          get().addLog(`Erro ao processar "${file.name}": ${msg}`, 'error');
+        }
+      }
+      done++;
+      set((s) => ({ globalProgress: { done, total: queue.length } }));
+    }
+
+    set({ isProcessing: false });
+    get().addLog(ctrl.cancel ? 'Processamento cancelado pelo usuário.' : 'Fila concluída. Ouça e baixe os stems no player.', ctrl.cancel ? 'warn' : 'ok');
+  },
+}));
+
+// ------------------------------------------------------------------
+
+type SetFn = typeof useStudio.setState;
+type GetFn = typeof useStudio.getState;
+
+async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void> {
+  const settings = get().settings;
+  const file = get().files.find((f) => f.id === fileId);
+  if (!file) return;
+
+  const update = (patch: Partial<FileItem>) =>
+    set((s) => ({ files: s.files.map((f) => (f.id === fileId ? { ...f, ...patch } : f)) }));
+
+  update({ status: 'processando', progress: 0, statusText: 'Preparando…', error: undefined });
+  const fs = file.original.sampleRate;
+
+  // Modo Amostra: corta em 30 s
+  let src: StereoData = file.original;
+  if (settings.sampleMode) {
+    const len = Math.min(src.left.length, Math.floor(30 * fs));
+    src = { left: src.left.slice(0, len), right: src.right.slice(0, len), sampleRate: fs };
+    update({ statusText: 'Modo Amostra (30 s)' });
+  }
+
+  const onProgress = (pct: number, statusText: string, etaSec: number | null) =>
+    update({ progress: pct, statusText, etaSec });
+
+  const shouldStop = () => (ctrl.cancel ? 'cancel' : ctrl.pause ? 'pause' : null);
+  const onLog = (msg: string) => get().addLog(msg);
+
+  let stems: Partial<Record<VariantKey, StereoData>> = {};
+  let available: VariantKey[] = ['original'];
+
+  if (settings.engine === 'dsp') {
+    onProgress(0.15, 'Separando (DSP)…', null);
+    await new Promise((r) => setTimeout(r, 30));
+    const res = dspSeparate(src);
+    onProgress(0.8, 'Pós-processando…', null);
+    await new Promise((r) => setTimeout(r, 10));
+    stems = { vocals: res.vocals, instrumental: res.instrumental };
+    available = ['original', 'vocals', 'instrumental'];
+  } else {
+    const modelBuffer = await getCachedModel();
+    if (!modelBuffer) throw new Error('Modelo não encontrado em cache');
+
+    const runOpts = {
+      modelBuffer,
+      useGpu: settings.gpu && typeof navigator !== 'undefined' && 'gpu' in navigator,
+      chunkSeconds: chunkSecondsFromSegment(settings.segmentSize),
+      overlapFrac: settings.overlapPct / 100,
+      shifts: settings.shifts,
+      onProgress,
+      onLog,
+      shouldStop,
+    };
+
+    const first = await separateDemucs(src, runOpts);
+    stems = { vocals: first.vocals, drums: first.drums, bass: first.bass, other: first.other };
+    available = ['original', 'vocals', 'drums', 'bass', 'other'];
+
+    if (settings.ensemble) {
+      get().addLog('Ensemble: 2ª passada com janelamento diferente…');
+      const second = await separateDemucs(src, {
+        ...runOpts,
+        chunkSeconds: chunkSecondsFromSegment(Math.min(772, settings.segmentSize * 2)),
+        overlapFrac: Math.min(0.45, (settings.overlapPct * 1.5) / 100),
+      });
+      onProgress(0.97, 'Combinando ensemble…', null);
+      for (const k of ['vocals', 'drums', 'bass', 'other'] as const) {
+        const a = stems[k]!;
+        const b = second[k];
+        for (let i = 0; i < a.left.length; i++) {
+          a.left[i] = (a.left[i] + b.left[i]) / 2;
+          a.right[i] = (a.right[i] + b.right[i]) / 2;
+        }
+      }
+      get().addLog('Ensemble concluído (média das 2 execuções).', 'ok');
+    }
+  }
+
+  // Materializa e pós-processa as variantes pedidas
+  onProgress(0.98, 'Pós-processando…', null);
+  const wantVocals = !settings.onlyInstrumental || settings.karaoke;
+  const wantInst = !settings.onlyVocals || settings.karaoke;
+
+  const finalVariants: Partial<Record<VariantKey, StereoData>> = {};
+  if (stems.vocals && wantVocals) finalVariants.vocals = postProcess(stems.vocals, 'vocals', settings);
+
+  if (stems.drums && stems.bass && stems.other) {
+    if (settings.fourStems) {
+      finalVariants.drums = postProcess(stems.drums, 'drums', settings);
+      finalVariants.bass = postProcess(stems.bass, 'bass', settings);
+      finalVariants.other = postProcess(stems.other, 'other', settings);
+      available = Array.from(new Set([...available, 'drums', 'bass', 'other']));
+    }
+    if (wantInst && !finalVariants.instrumental) {
+      const inst = sumInstrumental([stems.drums, stems.bass, stems.other], fs);
+      finalVariants.instrumental = postProcess(inst, 'instrumental', settings);
+    }
+  } else if (stems.instrumental && wantInst) {
+    finalVariants.instrumental = postProcess(stems.instrumental, 'instrumental', settings);
+  }
+
+  const finalAvail: VariantKey[] = ['original'];
+  if (finalVariants.vocals) finalAvail.push('vocals');
+  if (finalVariants.instrumental) finalAvail.push('instrumental');
+  if (finalVariants.drums) finalAvail.push('drums');
+  if (finalVariants.bass) finalAvail.push('bass');
+  if (finalVariants.other) finalAvail.push('other');
+  if (settings.karaoke && finalVariants.vocals) finalAvail.push('karaoke'); // derivado sob demanda
+
+  update({
+    status: 'concluido',
+    progress: 1,
+    statusText: 'Concluído',
+    etaSec: null,
+    variants: { ...file.variants, ...finalVariants },
+    available: finalAvail,
+    engineUsed: settings.engine,
+    // se o corte do Modo Amostra foi aplicado, substitui o "original" tocável
+  });
+
+  if (settings.sampleMode) {
+    set((s) => ({
+      files: s.files.map((f) => (f.id === fileId ? { ...f, original: src, durationSec: src.left.length / fs } : f)),
+    }));
+  }
+  get().addLog(
+    `"${file.name}" concluído (${settings.engine === 'ia' ? 'IA · Demucs' : 'DSP'}${settings.ensemble ? ' + ensemble' : ''}) — ${finalAvail.length} variantes.`,
+    'ok'
+  );
+}
+
+/** Exporta helper usado pela UI para salvar o tom de demonstração como arquivo real. */
+export { buffersToWavFile };
