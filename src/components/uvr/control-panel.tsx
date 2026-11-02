@@ -76,7 +76,18 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
 
   return (
     <div className="space-y-3">
-      <input ref={inputRef} type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a,.aac" multiple hidden onChange={(e) => { handleFiles(e.target.files); e.target.value = ''; }} />
+      {/* sr-only em vez de `hidden`: display:none impede o seletor de arquivos
+          de abrir no iOS Safari e em WebViews in-app (bug conhecido). */}
+      <input
+        ref={inputRef}
+        type="file"
+        accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a,.aac"
+        multiple
+        tabIndex={-1}
+        aria-hidden="true"
+        className="sr-only"
+        onChange={(e) => { handleFiles(e.target.files); e.target.value = ''; }}
+      />
 
       {/* ENTRADA */}
       <Group title="Entrada">

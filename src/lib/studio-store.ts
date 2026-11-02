@@ -63,6 +63,31 @@ function now(): string {
   return new Date().toLocaleTimeString('pt-BR', { hour12: false });
 }
 
+/**
+ * ID único com fallback — `crypto.randomUUID()` não existe em contextos
+ * não seguros (HTTP) nem em navegadores antigos (Safari < 15.4, WebViews),
+ * o que fazia o upload falhar silenciosamente.
+ */
+function makeId(): string {
+  const c = typeof crypto !== 'undefined' ? crypto : undefined;
+  if (c && typeof c.randomUUID === 'function') {
+    try {
+      return c.randomUUID();
+    } catch {
+      /* segue para o fallback */
+    }
+  }
+  if (c && typeof c.getRandomValues === 'function') {
+    const buf = new Uint8Array(16);
+    c.getRandomValues(buf);
+    buf[6] = (buf[6] & 0x0f) | 0x40; // versão 4
+    buf[8] = (buf[8] & 0x3f) | 0x80; // variante RFC
+    const hex = Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function chunkSecondsFromSegment(seg: number): number {
   // 32→~4,6 s … 256→~9 s … 772→~19,5 s (afeta memória/latência do janelamento)
   return 4 + seg * 0.02;
@@ -89,7 +114,7 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   addFiles: async (files) => {
     for (const f of files) {
-      const id = crypto.randomUUID();
+      const id = makeId();
       const item: FileItem = {
         id,
         name: f.name,
@@ -125,6 +150,7 @@ export const useStudio = create<StudioState>((set, get) => ({
           get().addLog(`Aviso: "${f.name}" tem mais de 6 min — no motor IA o tempo pode ser longo. Considere o Modo Amostra (30 s).`, 'warn');
         }
       } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
         set((s) => ({
           files: s.files.map((it) =>
             it.id === id
@@ -132,13 +158,13 @@ export const useStudio = create<StudioState>((set, get) => ({
               : it
           ),
         }));
-        get().addLog(`Erro ao decodificar "${f.name}": formato não suportado?`, 'error');
+        get().addLog(`Erro ao decodificar "${f.name}": formato não suportado? ${msg}`, 'error');
       }
     }
   },
 
   addDemo: async () => {
-    const id = crypto.randomUUID();
+    const id = makeId();
     const { left, right } = generateDemoBuffers();
     const dur = left.length / 44100;
     const item: FileItem = {
