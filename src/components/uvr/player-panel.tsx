@@ -57,7 +57,16 @@ export function PlayerPanel() {
   const rafRef = useRef(0);
 
   const fileId = file?.id ?? null;
-  const duration = file?.durationSec ?? 0;
+
+  // dados da variante ativa (declarado cedo: `duration` é usado nos callbacks abaixo)
+  const activeData = useMemo(() => {
+    if (!file || mode === 'mixer') return null;
+    if (mode === 'original') return file.original;
+    return ensureVariant(file.id, mode, settings.karaokeIntensity) ?? file.variants[mode] ?? null;
+  }, [file, mode, settings.karaokeIntensity, ensureVariant]);
+
+  // duração da variante ativa (variantes com pitch/tempo têm duração própria)
+  const duration = mode !== 'mixer' && activeData ? activeData.left.length / activeData.sampleRate : (file?.durationSec ?? 0);
 
   // trocou de arquivo → para tudo e volta ao original
   useEffect(() => {
@@ -243,12 +252,6 @@ export function PlayerPanel() {
 
   // ---------------------------------------------------------------- render helpers
 
-  const activeData = useMemo(() => {
-    if (!file) return null;
-    return mode === 'mixer' ? null : getVariantData(file, mode);
-     
-  }, [file, mode, settings.karaokeIntensity]);
-
   const peaks = usePeaks(activeData, `${fileId}:${mode}:${file?.karaokeCachedAt ?? ''}`);
   const originalPeaks = usePeaks(file?.original ?? null, `${fileId}:original`);
 
@@ -287,6 +290,22 @@ export function PlayerPanel() {
       parts.push(`velocidade ${speed}%${speedPreserve ? ' (tom preservado)' : ''}`);
     }
     if (!parts.length) return;
+    // normaliza pico (o ganho fixo do pitch granular pode saturar quando aplicado em cadeia)
+    let peak = 0;
+    for (let i = 0; i < out.left.length; i++) {
+      const a = Math.abs(out.left[i]);
+      const b = Math.abs(out.right[i]);
+      if (a > peak) peak = a;
+      if (b > peak) peak = b;
+    }
+    if (peak > 0.98) {
+      const g = 0.98 / peak;
+      out = {
+        left: out.left.map((v) => v * g),
+        right: out.right.map((v) => v * g),
+        sampleRate: out.sampleRate,
+      };
+    }
     setCustomVariant(file.id, out, `${VARIANT_LABELS[mode === 'mixer' ? 'original' : mode]} · ${parts.join(', ')}`);
   };
 

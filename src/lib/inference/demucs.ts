@@ -2,7 +2,7 @@ import type { StereoData, StemKey } from '@/lib/types';
 import { DemucsProcessor } from 'demucs-web';
 
 export interface DemucsRunOptions {
-  modelBuffer: ArrayBuffer;
+  modelBuffer: ArrayBuffer | null;
   useGpu: boolean;
   /** duração do chunk externo em segundos (derivada do Segment Size) */
   chunkSeconds: number;
@@ -34,7 +34,13 @@ async function ensureSession(modelBuffer: ArrayBuffer, useGpu: boolean, onLog: (
 
   const processor = new DemucsProcessor({
     ort,
-    sessionOptions: { executionProviders: [...eps] },
+    // arena de memória do EP wasm desligada: reduz muito o pico de RAM
+    // (importante em dispositivos com pouca memória; custo pequeno de velocidade)
+    sessionOptions: {
+      executionProviders: [...eps],
+      enableCpuMemArena: false,
+      graphOptimizationLevel: 'basic',
+    },
     onLog: (phase: string, msg: string) => onLog(`[${phase}] ${msg}`),
   });
   await processor.loadModel(modelBuffer);
@@ -53,7 +59,9 @@ export async function separateDemucs(
   opts: DemucsRunOptions
 ): Promise<Stems> {
   const { sampleRate: fs } = src;
-  const processor = await ensureSession(opts.modelBuffer, opts.useGpu, opts.onLog);
+  const processor = await ensureSession(opts.modelBuffer!, opts.useGpu, opts.onLog);
+  // o buffer bruto do modelo (172 MB) pode ser liberado: os pesos já vivem no heap WASM
+  opts.modelBuffer = null;
 
   const chunkLen = Math.max(Math.floor(opts.chunkSeconds * fs), 3 * fs);
   const fadeLen = Math.min(

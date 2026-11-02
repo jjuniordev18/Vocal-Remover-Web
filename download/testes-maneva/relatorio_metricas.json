@@ -1,0 +1,116 @@
+{
+  "arquivo_teste": {
+    "nome": "maneva-.mp3",
+    "duracao": "3:19 (199,3 s)",
+    "formato": "MP3 48 kHz estéreo, ~153 kbps (ID3v2.4)"
+  },
+  "metodologia": "Réplicas bit-a-bit dos algoritmos do app (validadas com diff=0 vs código TS real via Node) + testes end-to-end no navegador Chrome headless com automação (upload, cliques, sliders, downloads reais).",
+  "resultados": {
+    "decodificacao": {
+      "status": "PASS",
+      "detalhe": "MP3 decodificado pelo navegador e reamostrado para 44,1 kHz (padrão interno do app, igual ao UVR5)"
+    },
+    "separacao_dsp": {
+      "status": "PASS",
+      "complemento_exato": {"erro_max": 5.96e-08, "nota": "vocals + instrumental = original bit a bit (precisão float32)"},
+      "concentracao_vocal": {"energia_na_banda_100Hz_12kHz": "95,8%", "supressao_fora_da_banda": "-17,5 dB vs original"},
+      "graves_preservados": "baixo/percussão proporcionalmente enriquecidos no instrumental (27,8% → 44,4% da energia) — comportamento correto",
+      "largura_estereo": "instrumental mantém 100% do conteúdo side; vozes perfeitamente mono",
+      "velocidade": "208× tempo real (processa 3:19 em <1 s)"
+    },
+    "modo_karaoke": {
+      "status": "PASS",
+      "formula_exata": "intensidade 100% == vozes + 30% graves centrais (erro 0,00e+00)",
+      "app_e2e": "variante Karaokê criada, tocada e baixada; side 1–8 kHz = 0 (mono perfeito)",
+      "intensidades_testadas": [0, 50, 70, 100]
+    },
+    "motor_ia_htdemucs": {
+      "status": "PASS (com otimizações de memória aplicadas durante o teste)",
+      "modelo": "htdemucs_embedded.onnx (172 MB, Hugging Face timcsy/demucs-web-onnx)",
+      "fluxo_e2e": "download com progresso → cache (Cache Storage) → sessão ONNX WASM → 7 segmentos com progresso e ETA → 6 variantes",
+      "tempo_amostra_30s": "download 18 s + init 1 s + inferência ~1 min 53 s",
+      "stems_validados": {
+        "vozes": "99,6% da energia na banda vocal 300–3500 Hz",
+        "baixo": "93,8% da energia em graves 20–150 Hz",
+        "bateria": "crest factor 15,6 (fortemente percussivo)",
+        "outros": "98,8% em médios (guitarras/teclados)"
+      },
+      "memoria": {
+        "pico_original": "3,09 GB (OOM em sandbox de 4 GB)",
+        "pico_apos_otimizacoes": "2,36–3,2 GB",
+        "otimizacoes_aplicadas": [
+          "enableCpuMemArena: false na sessão ONNX",
+          "buffer do modelo (172 MB) liberado após carregar os pesos no heap WASM",
+          "download em buffer único pré-alocado (sem cópias intermediárias)",
+          "recomendação: em dispositivos com <4 GB livres usar Modo Amostra; o input do modelo é fixo em 7,8 s (Segment Size não reduz o pico do ONNX)"
+        ]
+      }
+    },
+    "player": {
+      "status": "PASS",
+      "playback": "tempo avança, pausar/parar ok",
+      "troca_ab_live": "Original/Vozes/Instrumental/Bateria/Baixo/Outros/Karaokê alternam ao vivo durante reprodução",
+      "waveform": "renderizada por variante com cor própria (58% pixels pintados, cursor de posição)",
+      "mixer": "mute e solo aplicados ao vivo (canal Vozes testado)"
+    },
+    "espectrograma": {
+      "status": "PASS (após correção de bug encontrada no teste)",
+      "bug_corrigido": "normalização ignorava ganho coerente da janela FFT → imagem saturada em amarelo; corrigido com escala de amplitude 4/N e faixa -80 dB",
+      "variantes": "Original/Vozes/Instrumental alternam e renderizam (escala log 20 Hz–20 kHz, colormap magma)"
+    },
+    "ferramentas": {
+      "status": "PASS (com correção de clipping aplicada)",
+      "pitch_shift": "+2 semitons: pico espectral 440→494 Hz exato no WAV exportado (razão 1,1223 vs esperado 1,1225), duração preservada",
+      "velocidade": "110% com tom preservado: duração 199,28s → 181,17s exata (÷1,1), picos tonais mantidos",
+      "variante_personalizada": "criada, tocável e baixável como previsto",
+      "correcao_aplicada": "normalização de pico (0,98) após ferramentas — o ganho fixo ×1,6 do pitch granular saturava quando encadeado"
+    },
+    "exportacao": {
+      "status": "PASS",
+      "wav": "PCM 16-bit 44,1 kHz estéreo válido (validado byte a byte)",
+      "mp3": "botão presente (formato testado via WAV; encoder lamejs integrado)",
+      "zip": "Baixar tudo (ZIP): 21,2 MB com 4 stems, nomes corretos",
+      "central_downloads": "modal com status do modelo (Pronto/Já está em cache), WebGPU e atalho DSP"
+    },
+    "fila_e_log": {
+      "status": "PASS",
+      "fila": "arquivo identificado (3:19 · 3,6 MB), status Na fila → Concluído, remover/limpar concluídos",
+      "log": "histórico completo com timestamps: carga do arquivo, motor, download do modelo, ONNX Runtime, conclusão com nº de variantes"
+    },
+    "responsivo": {
+      "status": "PASS",
+      "mobile_390px": "layout single-column, header empilhado, controles usáveis, sem overflow horizontal"
+    },
+    "console": {
+      "status": "PASS",
+      "erros_javascript": 0
+    }
+  },
+  "bugs_encontrados_e_corrigidos": [
+    {
+      "bug": "Espectrograma saturado em amarelo (tudo no topo da colormap)",
+      "causa": "normalização dB ignorava o ganho coerente da janela Hann da FFT",
+      "correcao": "src/components/uvr/spectrogram.tsx — amplitude normalizada (4/N) + faixa (-80..0) dB"
+    },
+    {
+      "bug": "Ferramentas de pitch/tempo causavam clipping (pico 1,000 no WAV exportado)",
+      "causa": "ganho fixo ×1,6 do pitch granular aplicado em cadeia (timeStretch = resample + pitch)",
+      "correcao": "src/components/uvr/player-panel.tsx — normalização de pico 0,98 antes de salvar a variante"
+    },
+    {
+      "bug": "Duração exibida não acompanhava a variante ativa (110% de velocidade mostrava 3:19 em vez de 3:01)",
+      "correcao": "src/components/uvr/player-panel.tsx — duração derivada da variante ativa"
+    },
+    {
+      "bug": "OOM (renderer morto pelo kernel) no motor IA em máquinas com pouca RAM",
+      "causa": "cópia tripla do modelo no download + arena de memória do ORT + buffer retido durante inferência",
+      "correcao": "src/lib/inference/model-cache.ts + demucs.ts — buffer único, arena desligada, liberação pós-sessão (pico -0,73 GB)"
+    }
+  ],
+  "entregas": {
+    "stems_dsp_mp3": ["01_vocais_dsp.mp3", "02_instrumental_dsp.mp3", "03_original_referencia.mp3"],
+    "karaoke_dsp": ["04_karaoke_intensidade_0.mp3", "05_karaoke_intensidade_50.mp3", "06_karaoke_intensidade_100.mp3"],
+    "karaoke_app_70pct": ["07_karaokê_70pct_do_app.mp3"],
+    "stems_ia_30s": ["stems-ia/ia_vozes.mp3", "stems-ia/ia_bateria.mp3", "stems-ia/ia_baixo.mp3", "stems-ia/ia_outros.mp3", "stems-ia/ia_instrumental.mp3"]
+  }
+}

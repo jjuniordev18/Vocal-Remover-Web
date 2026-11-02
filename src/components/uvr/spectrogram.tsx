@@ -117,9 +117,10 @@ export function Spectrogram({ data, height = 220 }: { data: StereoData | null; h
           // escala log: bin 1..half mapeado no canvas
           const t = yBin / height;
           const bin = Math.floor(Math.pow(half - 1, t) + 1);
-          const mag = Math.hypot(re[bin], im[bin]);
+          // normalização de amplitude: 2·|X|/Σw (janela Hann → Σw = N/2) → senoide em escala cheia = 1.0
+          const mag = Math.hypot(re[bin], im[bin]) * (4 / FFT_SIZE);
           const db = 20 * Math.log10(mag + 1e-9);
-          const norm = Math.max(0, Math.min(1, (db + 90) / 90));
+          const norm = Math.max(0, Math.min(1, (db + 80) / 80));
           const [r, g, b] = magma(norm);
           ctx.fillStyle = `rgb(${r | 0},${g | 0},${b | 0})`;
           const y = height - 1 - yBin;

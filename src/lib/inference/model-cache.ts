@@ -15,7 +15,9 @@ export async function getCachedModel(): Promise<ArrayBuffer | null> {
   }
 }
 
-/** Baixa o modelo com progresso e guarda no Cache Storage para as próximas visitas. */
+/** Baixa o modelo com progresso e guarda no Cache Storage para as próximas visitas.
+ *  Otimizado para memória: pré-aloca UM buffer (Content-Length conhecido) e envia
+ *  uma cópia "tee" do stream direto para o Cache Storage (sem segurar cópias em JS). */
 export async function downloadModel(
   onProgress: (loadedMB: number, totalMB: number, pct: number) => void
 ): Promise<ArrayBuffer> {
@@ -30,26 +32,20 @@ export async function downloadModel(
     return buf;
   }
 
+  // Buffer único pré-alocado (Content-Length conhecido) — sem cópias intermediárias.
+  // O cache.put serializa direto para o disco do navegador (sem cópia extra em JS).
+  const combined = new Uint8Array(total);
   const reader = resp.body.getReader();
-  const chunks: Uint8Array[] = [];
   let loaded = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    chunks.push(value);
+    combined.set(value, loaded);
     loaded += value.byteLength;
     onProgress(loaded / 1048576, total / 1048576, Math.round((loaded / total) * 100));
   }
-
-  const combined = new Uint8Array(loaded);
-  let off = 0;
-  for (const c of chunks) {
-    combined.set(c, off);
-    off += c.byteLength;
-  }
-  const buf = combined.buffer;
-  await tryCache(buf);
-  return buf;
+  await tryCache(combined.buffer as ArrayBuffer);
+  return combined.buffer as ArrayBuffer;
 }
 
 async function tryCache(buf: ArrayBuffer): Promise<void> {

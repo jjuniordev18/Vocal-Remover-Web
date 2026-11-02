@@ -376,11 +376,8 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
     stems = { vocals: res.vocals, instrumental: res.instrumental };
     available = ['original', 'vocals', 'instrumental'];
   } else {
-    const modelBuffer = await getCachedModel();
-    if (!modelBuffer) throw new Error('Modelo não encontrado em cache');
-
     const runOpts = {
-      modelBuffer,
+      modelBuffer: await getCachedModel(),
       useGpu: settings.gpu && typeof navigator !== 'undefined' && 'gpu' in navigator,
       chunkSeconds: chunkSecondsFromSegment(settings.segmentSize),
       overlapFrac: settings.overlapPct / 100,
@@ -389,6 +386,7 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
       onLog,
       shouldStop,
     };
+    if (!runOpts.modelBuffer) throw new Error('Modelo não encontrado em cache');
 
     const first = await separateDemucs(src, runOpts);
     stems = { vocals: first.vocals, drums: first.drums, bass: first.bass, other: first.other };
