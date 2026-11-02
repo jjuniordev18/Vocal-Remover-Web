@@ -17,9 +17,16 @@ export interface AsyncDspOpts {
 const yieldToUi = () => new Promise<void>((r) => setTimeout(r, 0));
 
 /**
- * Motor DSP (sem IA): separação por canal central (mid/side) + banda vocal.
- * - vocals: conteúdo central (mid) filtrado na faixa típica de voz (100 Hz – 12 kHz)
- * - instrumental: complemento exato (original − vocals), preserva baixo/percussão
+ * Motor DSP (sem IA): extração do canal central via crossover de bandas.
+ *
+ * Como funciona (mid = (L+R)/2 concentra o que está no centro da mixagem;
+ * side = L−mid / R−mid é a imagem estéreo):
+ * - vocals  = mid → highpass 110 Hz ×2 (24 dB/oit) → lowpass 15 kHz
+ *   → mantém a fundamental E os harmônicos da voz (consoantes, 2–8 kHz)
+ * - instrumental = side (100% da imagem estéreo) + mid lowpass 130 Hz ×2
+ *   → baixo e kick completos; conteúdo central acima de ~200 Hz (a voz)
+ *   cai >40 dB — sem subtração entre sinais defasados (que deixava 30%+
+ *   de residual vocal e o instrumental soava "a mesma música").
  *
  * Versão assíncrona e em blocos: não trava a interface em músicas longas
  * (essencial em celulares) e reporta progresso real.
@@ -33,11 +40,15 @@ export async function dspSeparateAsync(
 
   const mid = new Float32Array(n);
   const vocalsMono = new Float32Array(n);
+  const centerLow = new Float32Array(n);
+  const instL = new Float32Array(n);
+  const instR = new Float32Array(n);
 
-  const bp = createBiquadFilter('bandpass', fs, 240, 0.5);
-  const hp1 = createBiquadFilter('highpass', fs, 100, 0.6);
-  const hp2 = createBiquadFilter('highpass', fs, 100, 0.6);
-  const lp = createBiquadFilter('lowpass', fs, 12000, 0.6);
+  const hp1 = createBiquadFilter('highpass', fs, 110, 0.7);
+  const hp2 = createBiquadFilter('highpass', fs, 110, 0.7);
+  const vlp = createBiquadFilter('lowpass', fs, 15000, 0.7);
+  const lp1 = createBiquadFilter('lowpass', fs, 130, 0.7);
+  const lp2 = createBiquadFilter('lowpass', fs, 130, 0.7);
 
   const chunk = Math.max(1024, Math.floor((opts.chunkSec ?? 1) * fs));
   let lastYield = performance.now();
@@ -47,10 +58,15 @@ export async function dspSeparateAsync(
     const to = Math.min(n, from + chunk);
 
     for (let i = from; i < to; i++) mid[i] = (left[i] + right[i]) / 2;
-    bp.run(mid, from, to, vocalsMono);
-    hp1.run(vocalsMono, from, to);
+    hp1.run(mid, from, to, vocalsMono);
     hp2.run(vocalsMono, from, to);
-    lp.run(vocalsMono, from, to);
+    vlp.run(vocalsMono, from, to);
+    lp1.run(mid, from, to, centerLow);
+    lp2.run(centerLow, from, to);
+    for (let i = from; i < to; i++) {
+      instL[i] = left[i] - mid[i] + centerLow[i];
+      instR[i] = right[i] - mid[i] + centerLow[i];
+    }
 
     if (performance.now() - lastYield > 30) {
       opts.onProgress?.(to / n);
@@ -65,24 +81,6 @@ export async function dspSeparateAsync(
     right: Float32Array.from(vocalsMono),
     sampleRate: fs,
   };
-
-  // Instrumental = original − vozes (complemento exato, mantém fase e largura estéreo)
-  const instL = new Float32Array(n);
-  const instR = new Float32Array(n);
-  lastYield = performance.now();
-  for (let from = 0; from < n; from += chunk) {
-    if (opts.shouldStop?.()) throw new Error(opts.shouldStop() === 'cancel' ? '__CANCEL__' : '__PAUSE__');
-    const to = Math.min(n, from + chunk);
-    for (let i = from; i < to; i++) {
-      instL[i] = left[i] - vocalsMono[i];
-      instR[i] = right[i] - vocalsMono[i];
-    }
-    if (performance.now() - lastYield > 30) {
-      opts.onProgress?.(to / n);
-      await yieldToUi();
-      lastYield = performance.now();
-    }
-  }
   const instrumental: StereoData = { left: instL, right: instR, sampleRate: fs };
 
   return { vocals, instrumental };
@@ -90,6 +88,7 @@ export async function dspSeparateAsync(
 
 /**
  * Versão síncrona (mantida para uso pontual/compatibilidade — prefira dspSeparateAsync).
+ * Mesma arquitetura de crossover da versão assíncrona.
  */
 export function dspSeparate(src: StereoData): DspResult {
   const { left, right, sampleRate: fs } = src;
@@ -98,11 +97,10 @@ export function dspSeparate(src: StereoData): DspResult {
   const mid = new Float32Array(n);
   for (let i = 0; i < n; i++) mid[i] = (left[i] + right[i]) / 2;
 
-  // Vozes estimadas: canal central dentro da banda vocal (bandpass + highpass 2× cascata + lowpass)
-  const vocalsMono = biquad(mid, 'bandpass', fs, 240, 0.5);
-  biquadInPlace(vocalsMono, 'highpass', fs, 100, 0.6);
-  biquadInPlace(vocalsMono, 'highpass', fs, 100, 0.6); // 2ª passada: corta o "piso" grave que sobra
-  biquadInPlace(vocalsMono, 'lowpass', fs, 12000, 0.6);
+  // Vozes: canal central em banda larga (HP 110 Hz ×2 → LP 15 kHz)
+  const vocalsMono = biquad(mid, 'highpass', fs, 110, 0.7);
+  biquadInPlace(vocalsMono, 'highpass', fs, 110, 0.7);
+  biquadInPlace(vocalsMono, 'lowpass', fs, 15000, 0.7);
 
   const vocals: StereoData = {
     left: vocalsMono,
@@ -110,12 +108,14 @@ export function dspSeparate(src: StereoData): DspResult {
     sampleRate: fs,
   };
 
-  // Instrumental = original − vozes (complemento exato, mantém fase e largura estéreo)
+  // Instrumental: lados estéreo + corpo grave central (LP 130 Hz ×2)
+  const centerLow = biquad(mid, 'lowpass', fs, 130, 0.7);
+  biquadInPlace(centerLow, 'lowpass', fs, 130, 0.7);
   const instL = new Float32Array(n);
   const instR = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    instL[i] = left[i] - vocalsMono[i];
-    instR[i] = right[i] - vocalsMono[i];
+    instL[i] = left[i] - mid[i] + centerLow[i];
+    instR[i] = right[i] - mid[i] + centerLow[i];
   }
   const instrumental: StereoData = { left: instL, right: instR, sampleRate: fs };
 

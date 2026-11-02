@@ -182,7 +182,7 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
         )}
         {s.settings.engine === 'dsp' && (
           <p className="text-[12px] leading-snug text-[#8f93a8]">
-            Separação instantânea por canal central + banda vocal. Qualidade menor que a IA, mas funciona offline e sem baixar nada.
+            Extrai a voz (canal central em banda larga) e gera o instrumental por crossover de bandas — baixo, bateria e imagem estéreo ficam intactos. Imediato e sem download; para qualidade máxima use o motor IA.
           </p>
         )}
       </Group>

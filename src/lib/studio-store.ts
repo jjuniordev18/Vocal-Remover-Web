@@ -62,7 +62,7 @@ const ctrl = { pause: false, cancel: false };
 
 // Marcador de build — aparece no log inicial. Se o navegador do usuário estiver
 // com bundle antigo em cache, o log não mostrará esta versão (diagnóstico rápido).
-export const APP_BUILD = 'v2.2.0';
+export const APP_BUILD = 'v2.3.0';
 
 // Debounce da re-fila automática (evita reprocessar a cada tick de um slider)
 let reprocessTimer: ReturnType<typeof setTimeout> | null = null;
