@@ -50,6 +50,7 @@ export interface Settings {
   overlapPct: number; // 2..50 (% do chunk usado como crossfade)
   shifts: number; // 0..3
   sampleMode: boolean;
+  autoProcess: boolean; // separa automaticamente ao carregar / ao mudar ajustes
   onlyVocals: boolean;
   onlyInstrumental: boolean;
   fourStems: boolean;
@@ -70,6 +71,7 @@ export const DEFAULT_SETTINGS: Settings = {
   overlapPct: 8,
   shifts: 0,
   sampleMode: false,
+  autoProcess: true,
   onlyVocals: false,
   onlyInstrumental: false,
   fourStems: false,
@@ -82,6 +84,13 @@ export const DEFAULT_SETTINGS: Settings = {
   mp3Kbps: 192,
   ensemble: false,
 };
+
+/** Chaves que afetam o resultado da separação (mudou → reprocura os arquivos concluídos). */
+export const SEPARATION_KEYS: ReadonlyArray<keyof Settings> = [
+  'engine', 'gpu', 'segmentSize', 'overlapPct', 'shifts', 'sampleMode',
+  'onlyVocals', 'onlyInstrumental', 'fourStems', 'karaoke', 'karaokeIntensity',
+  'gainDb', 'normalize', 'artifactFilter', 'ensemble',
+];
 
 export const MODEL_URL =
   'https://huggingface.co/timcsy/demucs-web-onnx/resolve/main/htdemucs_embedded.onnx';

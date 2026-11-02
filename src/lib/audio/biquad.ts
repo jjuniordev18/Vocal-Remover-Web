@@ -56,6 +56,35 @@ export function biquadInPlace(x: Float32Array, type: BiquadType, fs: number, f0:
   return x;
 }
 
+/**
+ * Filtro biquad COM ESTADO — permite processar o áudio em blocos (chunks)
+ * carregando x1/x2/y1/y2 de um bloco para o próximo. O resultado é idêntico
+ * ao de `biquadInPlace` sobre o array inteiro, mas permite ceder a thread
+ * entre blocos para a UI não travar.
+ */
+export interface StatefulBiquad {
+  /** Processa o intervalo [from, to) de `input`, escrevendo em `output` (pode ser o mesmo array). */
+  run(input: Float32Array, from: number, to: number, output?: Float32Array): void;
+  reset(): void;
+}
+
+export function createBiquadFilter(type: BiquadType, fs: number, f0: number, q = 0.707): StatefulBiquad {
+  const c = coeffs(type, fs, f0, q);
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  return {
+    run(input, from, to, output) {
+      const out = output ?? input;
+      for (let i = from; i < to; i++) {
+        const xn = input[i];
+        const yn = c.b0 * xn + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2;
+        x2 = x1; x1 = xn; y2 = y1; y1 = yn;
+        out[i] = yn;
+      }
+    },
+    reset() { x1 = 0; x2 = 0; y1 = 0; y2 = 0; },
+  };
+}
+
 /** Aplica o filtro criando um novo buffer (forward + reverse para fase linear aproximada). */
 export function biquad(x: Float32Array, type: BiquadType, fs: number, f0: number, q = 0.707, phaseLinear = false): Float32Array {
   const y = biquadInPlace(Float32Array.from(x), type, fs, f0, q);

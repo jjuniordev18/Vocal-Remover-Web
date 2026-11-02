@@ -45,7 +45,7 @@ export function FileQueue() {
       <ScrollArea className="max-h-56">
         {files.length === 0 ? (
           <p className="px-4 py-6 text-center text-[13px] text-[#5b5f75]">
-            Nenhum arquivo. Arraste músicas para a janela ou clique em “Selecionar Entrada”.
+            Nenhum arquivo. Arraste músicas para a janela ou clique em “Selecionar Entrada” — a separação começa automaticamente.
           </p>
         ) : (
           <ul className="divide-y divide-[#2b2e40]">

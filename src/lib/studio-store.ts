@@ -2,12 +2,13 @@
 
 import { create } from 'zustand';
 import type { FileItem, Settings, StereoData, VariantKey } from '@/lib/types';
-import { DEFAULT_SETTINGS } from '@/lib/types';
+import { DEFAULT_SETTINGS, SEPARATION_KEYS } from '@/lib/types';
 import { decodeToStereo44k, generateDemoBuffers, buffersToWavFile } from '@/lib/audio/decode';
-import { dspSeparate, dspKaraoke } from '@/lib/audio/dsp';
-import { postProcess, sumInstrumental } from '@/lib/postprocess';
+import { dspKaraoke, dspSeparateAsync } from '@/lib/audio/dsp';
+import { postProcessAsync, sumInstrumental } from '@/lib/postprocess';
 import { separateDemucs } from '@/lib/inference/demucs';
 import { getCachedModel, downloadModel } from '@/lib/inference/model-cache';
+import { toast } from '@/hooks/use-toast';
 
 export interface LogEntry {
   t: string;
@@ -59,6 +60,10 @@ interface StudioState {
 // Flags de controle da fila (fora do estado p/ não causar re-render)
 const ctrl = { pause: false, cancel: false };
 
+// Debounce da re-fila automática (evita reprocessar a cada tick de um slider)
+let reprocessTimer: ReturnType<typeof setTimeout> | null = null;
+const REPROCESS_DEBOUNCE_MS = 600;
+
 function now(): string {
   return new Date().toLocaleTimeString('pt-BR', { hour12: false });
 }
@@ -93,6 +98,40 @@ function chunkSecondsFromSegment(seg: number): number {
   return 4 + seg * 0.02;
 }
 
+/**
+ * Reprocessa automaticamente os arquivos concluídos quando um ajuste que
+ * afeta a separação muda (ex.: ativar o Modo Karaokê depois de processar).
+ * Antes disso o botão "Iniciar" ficava desabilitado e nada acontecia.
+ */
+function scheduleReprocess(): void {
+  if (reprocessTimer) clearTimeout(reprocessTimer);
+  reprocessTimer = setTimeout(() => {
+    reprocessTimer = null;
+    const st = useStudio.getState();
+    if (st.isProcessing) return; // a fila atual será drenada ao final
+    const hasDone = st.files.some((f) => f.status === 'concluido');
+    if (!hasDone) return;
+    useStudio.setState((s) => ({
+      files: s.files.map((f) =>
+        f.status === 'concluido'
+          ? { ...f, status: 'fila', progress: 0, etaSec: null, statusText: 'Ajustes alterados' }
+          : f
+      ),
+    }));
+    st.addLog('Ajustes alterados — arquivos concluídos voltaram para a fila para refazer a separação.', 'info');
+    if (useStudio.getState().settings.autoProcess) void useStudio.getState().startProcessing();
+  }, REPROCESS_DEBOUNCE_MS);
+}
+
+/** Inicia o processamento automaticamente (se o ajuste estiver ativo e a fila livre). */
+function maybeAutoStart(): void {
+  const st = useStudio.getState();
+  if (!st.settings.autoProcess) return;
+  if (st.isProcessing) return;
+  if (!st.files.some((f) => f.status === 'fila' || f.status === 'pausado')) return;
+  void st.startProcessing();
+}
+
 export const useStudio = create<StudioState>((set, get) => ({
   settings: { ...DEFAULT_SETTINGS },
   files: [],
@@ -105,7 +144,16 @@ export const useStudio = create<StudioState>((set, get) => ({
   model: { status: 'nao-baixado', pct: 0, loadedMB: 0, totalMB: 0 },
   outDirName: null,
 
-  setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
+  setSettings: (patch) => {
+    const prev = get().settings;
+    const next = { ...prev, ...patch };
+    set((s) => ({ settings: { ...s.settings, ...patch } }));
+
+    // Um ajuste que afeta a separação mudou? Reprocessa os arquivos concluídos
+    // automaticamente (com debounce para não disparar a cada tick de slider).
+    const affectsSeparation = SEPARATION_KEYS.some((k) => prev[k] !== next[k]);
+    if (affectsSeparation) scheduleReprocess();
+  },
 
   addLog: (msg, level = 'info') =>
     set((s) => ({ logs: [...s.logs.slice(-300), { t: now(), msg, level }] })),
@@ -149,6 +197,7 @@ export const useStudio = create<StudioState>((set, get) => ({
         if (dur > 360) {
           get().addLog(`Aviso: "${f.name}" tem mais de 6 min — no motor IA o tempo pode ser longo. Considere o Modo Amostra (30 s).`, 'warn');
         }
+        maybeAutoStart();
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         set((s) => ({
@@ -159,6 +208,11 @@ export const useStudio = create<StudioState>((set, get) => ({
           ),
         }));
         get().addLog(`Erro ao decodificar "${f.name}": formato não suportado? ${msg}`, 'error');
+        toast({
+          title: 'Não foi possível decodificar o arquivo',
+          description: `"${f.name}" — formato não suportado ou arquivo corrompido.`,
+          variant: 'destructive',
+        });
       }
     }
   },
@@ -182,6 +236,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     };
     set((s) => ({ files: [...s.files, item], selectedFileId: id }));
     get().addLog('Tom de demonstração gerado (voz central + backing lateral + baixo + percussão).', 'ok');
+    maybeAutoStart();
   },
 
   removeFile: (id) =>
@@ -301,18 +356,20 @@ export const useStudio = create<StudioState>((set, get) => ({
   startProcessing: async () => {
     const st = get();
     if (st.isProcessing) return;
-    const queue = st.files.filter((f) => f.status === 'fila' || f.status === 'pausado' || f.status === 'erro');
-    if (!queue.length) {
+
+    const initial = st.files.filter(
+      (f) => f.status === 'fila' || f.status === 'pausado' || (f.status === 'erro' && f.original.left.length > 0)
+    );
+    if (!initial.length) {
       st.addLog('Nenhum arquivo na fila. Adicione músicas primeiro.', 'warn');
       return;
     }
 
-    const settings = st.settings;
     ctrl.pause = false;
     ctrl.cancel = false;
-    set({ isProcessing: true, globalProgress: { done: 0, total: queue.length } });
+    set({ isProcessing: true, globalProgress: { done: 0, total: initial.length } });
 
-    if (settings.engine === 'ia') {
+    if (st.settings.engine === 'ia') {
       st.addLog('Motor selecionado: IA — Demucs (HTDemucs 4 stems).');
       const ok = await get().downloadModelNow();
       if (!ok) {
@@ -325,38 +382,72 @@ export const useStudio = create<StudioState>((set, get) => ({
     }
 
     let done = 0;
-    for (const file of queue) {
-      if (ctrl.cancel) break;
-      while (ctrl.pause && !ctrl.cancel) {
-        await new Promise((r) => setTimeout(r, 300));
-      }
-      if (ctrl.cancel) break;
+    let total = initial.length;
+    let okCount = 0;
+    let firstPass = true;
 
-      try {
-        await processOne(file.id, set, get);
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        if (msg === '__CANCEL__') break;
-        set((s) => ({
-          files: s.files.map((f) => (f.id === file.id ? { ...f, status: 'pausado', statusText: 'Pausado' } : f)),
-        }));
-        if (msg === '__PAUSE__') {
-          get().addLog(`"${file.name}" pausado. Clique em Iniciar Processamento para continuar.`, 'warn');
-        } else {
-          set((s) => ({
-            files: s.files.map((f) =>
-              f.id === file.id ? { ...f, status: 'erro', statusText: 'Erro', error: msg } : f
-            ),
-          }));
-          get().addLog(`Erro ao processar "${file.name}": ${msg}`, 'error');
+    // Loop externo: drena a fila — arquivos adicionados (ou re-enfileirados por
+    // mudança de ajustes) durante a execução também são processados.
+    while (!ctrl.cancel) {
+      const queue = get().files.filter((f) => {
+        if (f.status === 'fila' || f.status === 'pausado') return true;
+        return firstPass && f.status === 'erro' && f.original.left.length > 0;
+      });
+      firstPass = false;
+      if (!queue.length) break;
+
+      total = Math.max(total, done + queue.length);
+      set((s) => ({ globalProgress: { done, total } }));
+
+      for (const file of queue) {
+        if (ctrl.cancel) break;
+        while (ctrl.pause && !ctrl.cancel) {
+          await new Promise((r) => setTimeout(r, 300));
         }
+        if (ctrl.cancel) break;
+
+        try {
+          await processOne(file.id, set, get);
+          okCount++;
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          if (msg === '__CANCEL__') break;
+          set((s) => ({
+            files: s.files.map((f) => (f.id === file.id ? { ...f, status: 'pausado', statusText: 'Pausado' } : f)),
+          }));
+          if (msg === '__PAUSE__') {
+            get().addLog(`"${file.name}" pausado. Clique em Iniciar Processamento para continuar.`, 'warn');
+          } else {
+            set((s) => ({
+              files: s.files.map((f) =>
+                f.id === file.id ? { ...f, status: 'erro', statusText: 'Erro', error: msg } : f
+              ),
+            }));
+            get().addLog(`Erro ao processar "${file.name}": ${msg}`, 'error');
+            toast({
+              title: `Erro ao processar "${file.name}"`,
+              description: msg,
+              variant: 'destructive',
+            });
+          }
+        }
+        done++;
+        set((s) => ({ globalProgress: { done, total } }));
       }
-      done++;
-      set((s) => ({ globalProgress: { done, total: queue.length } }));
     }
 
     set({ isProcessing: false });
-    get().addLog(ctrl.cancel ? 'Processamento cancelado pelo usuário.' : 'Fila concluída. Ouça e baixe os stems no player.', ctrl.cancel ? 'warn' : 'ok');
+    if (ctrl.cancel) {
+      get().addLog('Processamento cancelado pelo usuário.', 'warn');
+    } else {
+      get().addLog('Fila concluída. Ouça e baixe os stems no player.', 'ok');
+      if (okCount > 0) {
+        toast({
+          title: okCount === 1 ? 'Separação concluída' : `${okCount} músicas separadas`,
+          description: 'Troque entre Original / Vozes / Instrumental no player ou baixe os stems.',
+        });
+      }
+    }
   },
 }));
 
@@ -374,6 +465,11 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
     set((s) => ({ files: s.files.map((f) => (f.id === fileId ? { ...f, ...patch } : f)) }));
 
   update({ status: 'processando', progress: 0, statusText: 'Preparando…', error: undefined });
+
+  if (file.original.left.length === 0) {
+    throw new Error('O áudio não foi decodificado — remova o arquivo da fila e carregue novamente.');
+  }
+
   const fs = file.original.sampleRate;
 
   // Modo Amostra: corta em 30 s
@@ -394,11 +490,11 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
   let available: VariantKey[] = ['original'];
 
   if (settings.engine === 'dsp') {
-    onProgress(0.15, 'Separando (DSP)…', null);
-    await new Promise((r) => setTimeout(r, 30));
-    const res = dspSeparate(src);
-    onProgress(0.8, 'Pós-processando…', null);
-    await new Promise((r) => setTimeout(r, 10));
+    // Separar em blocos com progresso real e pausa/cancelamento imediatos
+    const res = await dspSeparateAsync(src, {
+      onProgress: (p) => onProgress(0.05 + p * 0.6, 'Separando (DSP)…', null),
+      shouldStop,
+    });
     stems = { vocals: res.vocals, instrumental: res.instrumental };
     available = ['original', 'vocals', 'instrumental'];
   } else {
@@ -438,28 +534,37 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
     }
   }
 
-  // Materializa e pós-processa as variantes pedidas
-  onProgress(0.98, 'Pós-processando…', null);
+  // Materializa e pós-processa as variantes pedidas (em blocos, sem travar a UI)
+  const postTargets: Array<{ key: VariantKey; data: StereoData }> = [];
   const wantVocals = !settings.onlyInstrumental || settings.karaoke;
   const wantInst = !settings.onlyVocals || settings.karaoke;
 
-  const finalVariants: Partial<Record<VariantKey, StereoData>> = {};
-  if (stems.vocals && wantVocals) finalVariants.vocals = postProcess(stems.vocals, 'vocals', settings);
-
+  if (stems.vocals && wantVocals) postTargets.push({ key: 'vocals', data: stems.vocals });
   if (stems.drums && stems.bass && stems.other) {
     if (settings.fourStems) {
-      finalVariants.drums = postProcess(stems.drums, 'drums', settings);
-      finalVariants.bass = postProcess(stems.bass, 'bass', settings);
-      finalVariants.other = postProcess(stems.other, 'other', settings);
+      postTargets.push({ key: 'drums', data: stems.drums });
+      postTargets.push({ key: 'bass', data: stems.bass });
+      postTargets.push({ key: 'other', data: stems.other });
       available = Array.from(new Set([...available, 'drums', 'bass', 'other']));
     }
-    if (wantInst && !finalVariants.instrumental) {
+    if (wantInst) {
       const inst = sumInstrumental([stems.drums, stems.bass, stems.other], fs);
-      finalVariants.instrumental = postProcess(inst, 'instrumental', settings);
+      postTargets.push({ key: 'instrumental', data: inst });
     }
   } else if (stems.instrumental && wantInst) {
-    finalVariants.instrumental = postProcess(stems.instrumental, 'instrumental', settings);
+    postTargets.push({ key: 'instrumental', data: stems.instrumental });
   }
+
+  const finalVariants: Partial<Record<VariantKey, StereoData>> = {};
+  for (let i = 0; i < postTargets.length; i++) {
+    const t = postTargets[i];
+    onProgress(0.65 + ((i / postTargets.length) * 0.33), `Pós-processando ${VARIANT_LABEL_PT[t.key]}…`, null);
+    finalVariants[t.key] = await postProcessAsync(t.data, t.key, settings, {
+      onProgress: (p) => onProgress(0.65 + ((i + p) / postTargets.length) * 0.33, `Pós-processando ${VARIANT_LABEL_PT[t.key]}…`, null),
+      shouldStop,
+    });
+  }
+  onProgress(0.98, 'Finalizando…', null);
 
   const finalAvail: VariantKey[] = ['original'];
   if (finalVariants.vocals) finalAvail.push('vocals');
@@ -490,6 +595,17 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
     'ok'
   );
 }
+
+/** Rótulos curtos usados nos status de progresso. */
+const VARIANT_LABEL_PT: Partial<Record<VariantKey, string>> = {
+  vocals: 'Vozes',
+  instrumental: 'Instrumental',
+  karaoke: 'Karaokê',
+  drums: 'Bateria',
+  bass: 'Baixo',
+  other: 'Outros',
+  custom: 'Personalizada',
+};
 
 /** Exporta helper usado pela UI para salvar o tom de demonstração como arquivo real. */
 export { buffersToWavFile };

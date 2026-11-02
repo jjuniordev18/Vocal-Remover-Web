@@ -100,6 +100,13 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
           </Button>
         </div>
         <CheckRow id="sample" label="Modo Amostra — só os primeiros 30 s" checked={s.settings.sampleMode} onChange={(v) => s.setSettings({ sampleMode: v })} hint="Processa apenas 30 segundos, ideal para testar modelos e configurações (igual ao UVR5)" />
+        <CheckRow
+          id="autoproc"
+          label="Processar automaticamente"
+          checked={s.settings.autoProcess}
+          onChange={(v) => s.setSettings({ autoProcess: v })}
+          hint="Separa as vozes assim que o arquivo carrega e refaz a separação quando você muda um ajuste. Desative para montar a fila primeiro."
+        />
         <button
           type="button"
           onClick={() => void s.addDemo()}
@@ -278,7 +285,7 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
           </div>
         ) : (
           <Button
-            className="h-11 w-full bg-[#4ade80] text-[15px] font-bold uppercase tracking-wide text-[#0d1117] shadow-[0_0_18px_rgba(74,222,128,0.25)] hover:bg-[#5ee894]"
+            className={`h-11 w-full bg-[#4ade80] text-[15px] font-bold uppercase tracking-wide text-[#0d1117] shadow-[0_0_18px_rgba(74,222,128,0.25)] hover:bg-[#5ee894] ${anyQueued && !s.settings.autoProcess ? 'animate-pulse' : ''}`}
             onClick={() => void s.startProcessing()}
             disabled={!anyQueued}
           >
