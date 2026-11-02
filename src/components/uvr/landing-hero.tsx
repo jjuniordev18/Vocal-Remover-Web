@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { Button } from '@/components/ui/button';
 import {
   Sparkles, ShieldCheck, MousePointerClick, MonitorPlay, Cpu, Mic2, WifiOff,
   Play, SkipBack, SkipForward, Check, Loader2, Hourglass, AudioLines,
@@ -30,11 +29,6 @@ const FEATURES = [
   { icon: Cpu, label: 'IA local (HTDemucs)' },
   { icon: Mic2, label: 'Karaokê + letras' },
   { icon: WifiOff, label: 'Funciona offline' },
-];
-
-const MARQUEE = [
-  'Separação por IA', '4 stems', 'Karaokê com letras', '100% no navegador',
-  'WebGPU', 'Sem upload', 'Motor DSP instantâneo', 'Export WAV · MP3',
 ];
 
 const QUEUE = [
@@ -73,32 +67,7 @@ function SpotCard({ children, className = '' }: { children: React.ReactNode; cla
   );
 }
 
-/** Botão "magnético": desliza levemente na direção do cursor (estilo GSAP). */
-function Magnetic({ children }: { children: React.ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  return (
-    <div
-      ref={ref}
-      onMouseMove={(e) => {
-        const el = ref.current;
-        if (!el || prefersReducedMotion()) return;
-        const r = el.getBoundingClientRect();
-        const dx = e.clientX - (r.left + r.width / 2);
-        const dy = e.clientY - (r.top + r.height / 2);
-        el.style.transform = `translate(${(dx * 0.12).toFixed(1)}px, ${(dy * 0.22).toFixed(1)}px)`;
-      }}
-      onMouseLeave={() => {
-        const el = ref.current;
-        if (el) el.style.transform = '';
-      }}
-      className="inline-block transition-transform duration-300 ease-out will-change-transform"
-    >
-      {children}
-    </div>
-  );
-}
-
-/** Tilt 3D sutil no mockup conforme o cursor (estilo GSAP Observer). */
+/** Tilt 3D sutil conforme o cursor (estilo GSAP Observer). */
 function Tilt({ children, className = '' }: { children: React.ReactNode; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
@@ -117,7 +86,7 @@ function Tilt({ children, className = '' }: { children: React.ReactNode; classNa
           const el = ref.current;
           if (el) el.style.transform = '';
         }}
-        className="transition-transform duration-300 ease-out will-change-transform [transform-style:preserve-3d]"
+        className="h-full transition-transform duration-300 ease-out will-change-transform [transform-style:preserve-3d]"
       >
         {children}
       </div>
@@ -157,8 +126,10 @@ function useReveal() {
 export function LandingHero() {
   useReveal();
   const bgRef = useRef<HTMLDivElement>(null);
+  const mockRef = useRef<HTMLDivElement>(null);
 
-  // Parallax sutil no fundo do hero (estilo ScrollTrigger, via rAF)
+  // Parallax duplo no hero: fundo desce mais devagar, mockup sobe levemente
+  // (estilo ScrollTrigger, tudo num único listener com rAF)
   useEffect(() => {
     if (prefersReducedMotion()) return;
     let raf = 0;
@@ -166,11 +137,15 @@ export function LandingHero() {
       if (raf) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
-        const el = bgRef.current;
-        if (!el) return;
         const y = window.scrollY;
-        if (y < window.innerHeight * 1.2) {
-          el.style.transform = `translateY(${(y * 0.22).toFixed(1)}px) scale(1.08)`;
+        const lim = window.innerHeight * 1.2;
+        if (y < lim) {
+          if (bgRef.current) {
+            bgRef.current.style.transform = `translateY(${(y * 0.22).toFixed(1)}px) scale(1.08)`;
+          }
+          if (mockRef.current) {
+            mockRef.current.style.transform = `translateY(${(y * -0.045).toFixed(1)}px)`;
+          }
         }
       });
     };
@@ -233,20 +208,6 @@ export function LandingHero() {
             Separe vozes e instrumental com IA de verdade, direto no seu navegador, com total privacidade.
             Seus arquivos nunca saem do seu computador.
           </p>
-          <div
-            className="reveal mt-7 flex items-center justify-center"
-            style={{ transitionDelay: '240ms' }}
-          >
-            <Magnetic>
-              <Button
-                size="lg"
-                className="pulse-glow h-12 bg-[var(--accent)] px-10 text-[15px] font-bold uppercase tracking-wide text-[var(--accent-fg)] transition-transform hover:scale-[1.03] hover:bg-[var(--accent-hover)] active:scale-[0.98]"
-                onClick={() => document.getElementById('app')?.scrollIntoView({ behavior: 'smooth' })}
-              >
-                Abrir o App
-              </Button>
-            </Magnetic>
-          </div>
 
           {/* chips de features */}
           <div
@@ -264,8 +225,9 @@ export function LandingHero() {
           </div>
         </div>
 
-        {/* mock vivo da interface */}
-        <Tilt className="mx-auto mt-12 max-w-4xl">
+        {/* mock vivo da interface (com parallax de scroll) */}
+        <div ref={mockRef} className="will-change-transform">
+          <Tilt className="mx-auto mt-12 max-w-4xl">
           <div className="float-slow rounded-xl border border-[var(--line-strong)] bg-[var(--bg-elev)]/90 p-4 shadow-2xl shadow-black/25 backdrop-blur-md">
             {/* barra da janela */}
             <div className="mb-3 flex items-center gap-1.5">
@@ -435,6 +397,34 @@ export function LandingHero() {
                     </div>
                   ))}
                 </div>
+
+                {/* espectrograma animado — preenche a área abaixo dos stems */}
+                <div className="relative flex h-14 items-center gap-[3px] overflow-hidden rounded-md border border-[var(--line-strong)] bg-[var(--bg-inset)] px-2">
+                  {Array.from({ length: 40 }).map((_, i) => {
+                    const colors = ['var(--accent)', '#2dd4bf', '#c084fc', '#22d3ee'];
+                    const h = (18 + Math.abs(Math.sin(i * 0.7 + 0.9)) * 62).toFixed(2);
+                    return (
+                      <div
+                        key={i}
+                        className="bar-dance bar-mid flex-1 rounded-sm motion-reduce:animate-none"
+                        style={{
+                          height: `${h}%`,
+                          backgroundColor: colors[i % 4],
+                          opacity: '0.62',
+                          animationDelay: `${((i % 10) * 0.17).toFixed(2)}s`,
+                          animationDuration: `${(1.2 + (i % 4) * 0.23).toFixed(2)}s`,
+                        }}
+                      />
+                    );
+                  })}
+                  <span
+                    aria-hidden
+                    className="scan-line absolute inset-y-1 w-px bg-gradient-to-b from-transparent via-[var(--accent)]/60 to-transparent"
+                  />
+                  <span className="absolute right-2 top-1.5 text-[8.5px] font-semibold uppercase tracking-wider text-[var(--text-5)]">
+                    espectrograma · ao vivo
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -456,47 +446,26 @@ export function LandingHero() {
             </div>
           </div>
         </Tilt>
+        </div>
 
-        {/* passos */}
+        {/* passos (com tilt 3D) */}
         <div className="mx-auto mt-12 grid max-w-4xl gap-3 sm:grid-cols-3">
           {STEPS.map((s, i) => (
-            <SpotCard key={s.title} className="reveal p-4">
-              <s.icon className="mb-2 size-5 text-[var(--accent)]" />
-              <h3 className="text-[14px] font-bold text-[var(--text-1)]">{s.title}</h3>
-              <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-4)]">{s.text}</p>
-              <span
-                aria-hidden
-                className="pointer-events-none absolute -right-3 -top-4 text-[64px] font-black leading-none text-[var(--text-1)]/[0.05]"
-              >
-                {i + 1}
-              </span>
-            </SpotCard>
-          ))}
-        </div>
-      </div>
-
-      {/* marquee infinito de recursos (pausa no hover) */}
-      <div
-        aria-hidden
-        className="marquee relative mt-14 -rotate-[1.2deg] scale-[1.02] border-y border-[var(--line)] bg-[var(--bg-elev2)]/70 py-2.5 backdrop-blur-sm"
-      >
-        <div className="marquee-track items-center gap-8">
-          {[0, 1].map((copy) => (
-            <div key={copy} className="flex items-center gap-8">
-              {MARQUEE.map((m) => (
+            <Tilt key={s.title} className="h-full">
+              <SpotCard className="reveal h-full p-4">
+                <s.icon className="mb-2 size-5 text-[var(--accent)]" />
+                <h3 className="text-[14px] font-bold text-[var(--text-1)]">{s.title}</h3>
+                <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-4)]">{s.text}</p>
                 <span
-                  key={m}
-                  className="flex items-center gap-8 whitespace-nowrap text-[11px] font-bold uppercase tracking-[0.18em] text-[var(--text-4)]"
+                  aria-hidden
+                  className="pointer-events-none absolute -right-3 -top-4 text-[64px] font-black leading-none text-[var(--text-1)]/[0.05]"
                 >
-                  {m}
-                  <span className="inline-block size-1.5 rotate-45 bg-[var(--accent)]/60" />
+                  {i + 1}
                 </span>
-              ))}
-            </div>
+              </SpotCard>
+            </Tilt>
           ))}
         </div>
-        <div className="pointer-events-none absolute inset-y-0 left-0 w-20 bg-gradient-to-r from-[var(--bg-base)] to-transparent" />
-        <div className="pointer-events-none absolute inset-y-0 right-0 w-20 bg-gradient-to-l from-[var(--bg-base)] to-transparent" />
       </div>
     </section>
   );

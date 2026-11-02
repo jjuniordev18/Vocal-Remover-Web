@@ -429,7 +429,6 @@
   .float-slow,
   .bar-dance,
   .scan-line,
-  .marquee-track,
   .aurora,
   .meter-bar,
   .progress-ind::after {
@@ -453,7 +452,7 @@
 }
 
 /* ------------------------------------------------------------------ */
-/* Efeitos inspirados no GSAP (SplitText, marquee, aurora, parallax)   */
+/* Efeitos inspirados no GSAP (SplitText, aurora, parallax)            */
 /* ------------------------------------------------------------------ */
 
 /* SplitText: palavras sobem com blur ao carregar (wrapper clipa o texto) */
@@ -480,22 +479,6 @@
     transform: none;
     opacity: 1;
     filter: blur(0);
-  }
-}
-
-/* Marquee infinito (faixa de recursos) — pausa no hover */
-.marquee-track {
-  display: flex;
-  width: max-content;
-  animation: vr-marquee 34s linear infinite;
-  will-change: transform;
-}
-.marquee:hover .marquee-track {
-  animation-play-state: paused;
-}
-@keyframes vr-marquee {
-  to {
-    transform: translateX(-50%);
   }
 }
 
