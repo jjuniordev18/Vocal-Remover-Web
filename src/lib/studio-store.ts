@@ -467,3 +467,8 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
 
 /** Exporta helper usado pela UI para salvar o tom de demonstração como arquivo real. */
 export { buffersToWavFile };
+
+// (debug/e2e) acesso ao store via console do navegador: __studio.getState()
+if (typeof window !== 'undefined') {
+  (window as unknown as { __studio: typeof useStudio }).__studio = useStudio;
+}

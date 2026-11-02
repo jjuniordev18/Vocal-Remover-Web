@@ -114,7 +114,9 @@ export function PlayerPanel() {
         if (f.variants.drums) stems.push('drums');
         if (f.variants.bass) stems.push('bass');
         if (f.variants.other) stems.push('other');
-        if (!stems.length && f.variants.instrumental) stems.push('instrumental');
+        // Sem os 4 stems (motor DSP ou IA sem "4 Stems"), o instrumental entra no mixer
+        // para permitir mudo/solo real entre Vozes ⇄ Instrumental.
+        if (f.variants.instrumental && !f.variants.drums) stems.push('instrumental');
         return stems;
       }
       return [mode];
@@ -123,13 +125,14 @@ export function PlayerPanel() {
   );
 
   const startPlayback = useCallback(
-    (offset: number) => {
+    (offset: number, mixerOverride?: MixerState) => {
       if (!file) return;
       if (!ctxRef.current) ctxRef.current = new AudioContext();
       const ctx = ctxRef.current;
       void ctx.resume();
       stopSources();
 
+      const mx = mixerOverride ?? mixer;
       const variants = stemsForMode(file);
       const nodes: AudioBufferSourceNode[] = [];
       for (const v of variants) {
@@ -140,9 +143,9 @@ export function PlayerPanel() {
         const g = ctx.createGain();
         let gainVal = 1;
         if (mode === 'mixer') {
-          const m = mixer.muted[v];
-          const solo = mixer.solo;
-          gainVal = m || (solo && solo !== v) ? 0 : (mixer.gain[v] ?? 1);
+          const m = mx.muted[v];
+          const solo = mx.solo;
+          gainVal = m || (solo && solo !== v) ? 0 : (mx.gain[v] ?? 1);
         }
         g.gain.value = gainVal;
         src.connect(g).connect(ctx.destination);
@@ -270,7 +273,9 @@ export function PlayerPanel() {
     if (file.variants.drums) stems.push('drums');
     if (file.variants.bass) stems.push('bass');
     if (file.variants.other) stems.push('other');
-    if (!stems.length && file.variants.instrumental) stems.push('instrumental');
+    // Sem os 4 stems (motor DSP ou IA sem "4 Stems"), o instrumental entra no mixer
+    // para permitir mudo/solo real entre Vozes ⇄ Instrumental.
+    if (file.variants.instrumental && !file.variants.drums) stems.push('instrumental');
     return stems;
   }, [file]);
 
@@ -390,10 +395,28 @@ export function PlayerPanel() {
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-medium" style={{ color: VARIANT_COLORS[v] }}>{VARIANT_LABELS[v]}</span>
                       <div className="flex gap-1">
-                        <button type="button" onClick={() => setMixer((m) => ({ ...m, muted: { ...m.muted, [v]: !m.muted[v] } }))} className={`rounded p-0.5 ${mixer.muted[v] ? 'text-[#f87171]' : 'text-[#6c7089] hover:text-[#c3c6d6]'}`} aria-label={`Mudo ${VARIANT_LABELS[v]}`}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next: MixerState = { ...mixer, muted: { ...mixer.muted, [v]: !mixer.muted[v] } };
+                            setMixer(next);
+                            if (playing) startPlayback(position, next); // aplica na hora
+                          }}
+                          className={`rounded p-0.5 ${mixer.muted[v] ? 'text-[#f87171]' : 'text-[#6c7089] hover:text-[#c3c6d6]'}`}
+                          aria-label={`Mudo ${VARIANT_LABELS[v]}`}
+                        >
                           {mixer.muted[v] ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
                         </button>
-                        <button type="button" onClick={() => setMixer((m) => ({ ...m, solo: m.solo === v ? null : v }))} className={`rounded px-1 text-[10px] font-bold ${mixer.solo === v ? 'bg-[#fbbf24] text-[#0d1117]' : 'text-[#6c7089] hover:text-[#c3c6d6]'}`} aria-label={`Solo ${VARIANT_LABELS[v]}`}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next: MixerState = { ...mixer, solo: mixer.solo === v ? null : v };
+                            setMixer(next);
+                            if (playing) startPlayback(position, next); // aplica na hora
+                          }}
+                          className={`rounded px-1 text-[10px] font-bold ${mixer.solo === v ? 'bg-[#fbbf24] text-[#0d1117]' : 'text-[#6c7089] hover:text-[#c3c6d6]'}`}
+                          aria-label={`Solo ${VARIANT_LABELS[v]}`}
+                        >
                           S
                         </button>
                       </div>
@@ -411,7 +434,7 @@ export function PlayerPanel() {
                   </div>
                 );
               })}
-              <p className="col-span-2 text-[11px] leading-snug text-[#6c7089] sm:col-span-4">Ajuste os volumes e toque novamente para aplicar ao vivo (mute/solo valem na hora).</p>
+              <p className="col-span-2 text-[11px] leading-snug text-[#6c7089] sm:col-span-4">Mudo, solo e volume aplicam na hora enquanto toca.</p>
             </div>
           )}
 

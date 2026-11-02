@@ -18,9 +18,10 @@ export function dspSeparate(src: StereoData): DspResult {
   const mid = new Float32Array(n);
   for (let i = 0; i < n; i++) mid[i] = (left[i] + right[i]) / 2;
 
-  // Vozes estimadas: canal central dentro da banda vocal (cascade bandpass + HP + LP)
+  // Vozes estimadas: canal central dentro da banda vocal (bandpass + highpass 2× cascata + lowpass)
   const vocalsMono = biquad(mid, 'bandpass', fs, 240, 0.5);
   biquadInPlace(vocalsMono, 'highpass', fs, 100, 0.6);
+  biquadInPlace(vocalsMono, 'highpass', fs, 100, 0.6); // 2ª passada: corta o "piso" grave que sobra
   biquadInPlace(vocalsMono, 'lowpass', fs, 12000, 0.6);
 
   const vocals: StereoData = {
