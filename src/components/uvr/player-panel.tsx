@@ -507,7 +507,7 @@ export function PlayerPanel() {
         {/* ------------------------------------------------ FERRAMENTAS */}
         <TabsContent value="tools" className="mt-0 space-y-4 p-3">
           <p className="text-[12px] leading-snug text-[#8f93a8]">
-            Ferramentas aplicadas sobre <strong className="text-[#d7d9e6]">{mode === 'mixer' ? 'Original' : VARIANT_LABELS[mode as VariantKey]}</strong> — o resultado vira uma nova variante “Personalizada” tocável e baixável (igual ao Time Stretch / Change Pitch do UVR5).
+            Ferramentas aplicadas sobre <strong className="text-[#d7d9e6]">{mode === 'mixer' ? 'Original' : VARIANT_LABELS[mode as VariantKey]}</strong> — o resultado vira uma nova variante “Personalizada” tocável e baixável.
           </p>
           <div>
             <div className="mb-1 flex items-center justify-between text-[12px] text-[#8f93a8]">

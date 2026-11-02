@@ -120,3 +120,159 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Vocal Remover Web — camada de polish visual                         */
+/* ------------------------------------------------------------------ */
+
+/* Scrollbar temática (desktop) */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #2f3247;
+  border-radius: 999px;
+  border: 2px solid #171821;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #454a68;
+}
+
+/* Card com "spotlight": halo verde que segue o cursor (vars --mx/--my
+   atualizadas via onMouseMove no componente SpotCard) */
+.spot-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.35s ease, box-shadow 0.35s ease;
+}
+.spot-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 50%), rgba(74, 222, 128, 0.13), transparent 65%);
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  pointer-events: none;
+}
+.spot-card:hover::before {
+  opacity: 1;
+}
+.spot-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(74, 222, 128, 0.4);
+  box-shadow: 0 14px 38px -16px rgba(74, 222, 128, 0.28);
+}
+
+/* Reveal on scroll: elementos .reveal ganham .is-visible via IntersectionObserver */
+.reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition: opacity 0.7s ease, transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.reveal.is-visible {
+  opacity: 1;
+  transform: none;
+}
+
+/* Gradiente animado no título (efeito "shine") */
+.text-shine {
+  background: linear-gradient(110deg, #4ade80 25%, #d9fbe6 42%, #2dd4bf 58%, #4ade80 80%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: vr-shine 6s linear infinite;
+}
+@keyframes vr-shine {
+  to {
+    background-position: -220% 0;
+  }
+}
+
+/* Brilho pulsante do CTA principal */
+.pulse-glow {
+  animation: vr-pulse-glow 2.8s ease-in-out infinite;
+}
+@keyframes vr-pulse-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 22px rgba(74, 222, 128, 0.26);
+  }
+  50% {
+    box-shadow: 0 0 44px rgba(74, 222, 128, 0.5);
+  }
+}
+
+/* Flutuação suave do mock de janela */
+.float-slow {
+  animation: vr-float 7s ease-in-out infinite;
+}
+@keyframes vr-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+/* Barras da waveform decorativa */
+.bar-dance {
+  transform-origin: bottom;
+  animation: vr-bar 1.7s ease-in-out infinite;
+}
+@keyframes vr-bar {
+  0%,
+  100% {
+    transform: scaleY(0.5);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+/* Linha de varredura do "player" decorativo */
+.scan-line {
+  animation: vr-scan 3.4s linear infinite;
+}
+@keyframes vr-scan {
+  0% {
+    left: 0;
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    left: 100%;
+    opacity: 0;
+  }
+}
+
+/* Respeita usuários com movimento reduzido */
+@media (prefers-reduced-motion: reduce) {
+  .text-shine,
+  .pulse-glow,
+  .float-slow,
+  .bar-dance,
+  .scan-line {
+    animation: none;
+  }
+  .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .spot-card,
+  .spot-card:hover {
+    transform: none;
+  }
+}

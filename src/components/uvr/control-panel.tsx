@@ -16,7 +16,7 @@ import { FolderInput, FolderOutput, Download, Play, Pause, X, ChevronDown, Spark
 
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="rounded-lg border border-[#313548] bg-[#232532] p-3">
+    <div className="rounded-lg border border-[#313548] bg-[#232532] p-3 transition-colors duration-300 hover:border-[#414664]">
       <h3 className="mb-2.5 text-[11px] font-bold uppercase tracking-widest text-[#8f93a8]">{title}</h3>
       <div className="space-y-2.5">{children}</div>
     </div>
@@ -99,7 +99,7 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
             <FolderOutput className="size-4" /> {s.outDirName ? `Saída: ${s.outDirName}` : 'Selecionar Saída'}
           </Button>
         </div>
-        <CheckRow id="sample" label="Modo Amostra — só os primeiros 30 s" checked={s.settings.sampleMode} onChange={(v) => s.setSettings({ sampleMode: v })} hint="Processa apenas 30 segundos, ideal para testar modelos e configurações (igual ao UVR5)" />
+        <CheckRow id="sample" label="Modo Amostra — só os primeiros 30 s" checked={s.settings.sampleMode} onChange={(v) => s.setSettings({ sampleMode: v })} hint="Processa apenas 30 segundos — ideal para testar modelos e configurações antes de rodar a música inteira" />
         <CheckRow
           id="autoproc"
           label="Processar automaticamente"
@@ -263,9 +263,9 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
           <ChevronDown className="size-4" />
         </CollapsibleTrigger>
         <CollapsibleContent className="pt-2">
-          <div className="rounded-lg border border-[#313548] bg-[#232532] p-3">
+          <div className="rounded-lg border border-[#313548] bg-[#232532] p-3 transition-colors duration-300 hover:border-[#414664]">
             <CheckRow id="ens" label="Ensemble — 2 passadas e média" checked={s.settings.ensemble} onChange={(v) => s.setSettings({ ensemble: v })} disabled={s.settings.engine !== 'ia'} hint="Roda a separação 2× com janelamentos diferentes e combina por média (mais qualidade, ~2× mais lento)" />
-            <p className="mt-2 text-[12px] leading-snug text-[#8f93a8]">O ensemble combina execuções com parâmetros distintos — é a mesma utilidade do Ensemble Mode do UVR5.</p>
+            <p className="mt-2 text-[12px] leading-snug text-[#8f93a8]">O ensemble combina execuções com parâmetros distintos e faz a média dos resultados — mais qualidade de separação, ao custo de cerca de 2× o tempo.</p>
           </div>
         </CollapsibleContent>
       </Collapsible>

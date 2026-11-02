@@ -202,8 +202,12 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
   }, [syncing, stamp, syncIdx, lines.length, finishSync]);
 
   // Chegou na última linha → encerra automaticamente
+  // (setTimeout: o setState não pode rodar de forma síncrona no corpo do efeito)
   useEffect(() => {
-    if (syncing && lines.length > 0 && syncIdx >= lines.length) finishSync();
+    if (syncing && lines.length > 0 && syncIdx >= lines.length) {
+      const t = setTimeout(finishSync, 0);
+      return () => clearTimeout(t);
+    }
   }, [syncing, syncIdx, lines.length, finishSync]);
 
   const enterSync = () => {

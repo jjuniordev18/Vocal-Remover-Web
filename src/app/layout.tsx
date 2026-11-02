@@ -16,7 +16,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Vocal Remover Web — Separe vozes e instrumental no navegador",
   description:
-    "Clone do Ultimate Vocal Remover que roda 100% no navegador: separação de vozes e instrumental com IA (HTDemucs/ONNX) ou DSP, sem upload e sem cadastro.",
+    "Separação de vozes e instrumental 100% no navegador: IA local (HTDemucs/ONNX) ou DSP, karaokê com transcrição de letras, sem upload e sem cadastro.",
   keywords: ["vocal remover", "separação de vozes", "instrumental", "karaokê", "demucs", "ONNX", "WebGPU"],
   icons: {
     icon: "https://z-cdn.chatglm.cn/z-ai/static/logo.svg",

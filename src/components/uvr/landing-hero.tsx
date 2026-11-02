@@ -1,7 +1,10 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
-import { Sparkles, ShieldCheck, MousePointerClick, MonitorPlay, ExternalLink } from 'lucide-react';
+import {
+  Sparkles, ShieldCheck, MousePointerClick, MonitorPlay, GraduationCap, Cpu, Mic2, WifiOff,
+} from 'lucide-react';
 
 const STEPS = [
   {
@@ -21,49 +24,126 @@ const STEPS = [
   },
 ];
 
-export function LandingHero() {
+const FEATURES = [
+  { icon: ShieldCheck, label: '100% privado' },
+  { icon: Cpu, label: 'IA local (HTDemucs)' },
+  { icon: Mic2, label: 'Karaokê + letras' },
+  { icon: WifiOff, label: 'Funciona offline' },
+];
+
+/** Card com halo "spotlight" que segue o cursor (usa .spot-card do globals.css). */
+function SpotCard({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  return (
+    <div
+      ref={ref}
+      onMouseMove={(e) => {
+        const el = ref.current;
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        el.style.setProperty('--mx', `${e.clientX - r.left}px`);
+        el.style.setProperty('--my', `${e.clientY - r.top}px`);
+      }}
+      className={`spot-card rounded-lg border border-[#313548] bg-[#232532] ${className}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** Ativa .is-visible nos elementos .reveal ao entrarem na viewport. */
+function useReveal() {
+  useEffect(() => {
+    const els = Array.from(document.querySelectorAll('.reveal'));
+    const io = new IntersectionObserver(
+      (entries) => entries.forEach((en) => en.isIntersecting && en.target.classList.add('is-visible')),
+      { threshold: 0.15 },
+    );
+    els.forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, []);
+}
+
+export function LandingHero({ onOpenTutorial }: { onOpenTutorial?: () => void }) {
+  useReveal();
+
   return (
     <section className="relative overflow-hidden border-b border-[#2b2e40]">
+      {/* Fundo: imagem incorporada + véus de gradiente para contraste */}
       <div
-        className="pointer-events-none absolute inset-0 opacity-60"
+        aria-hidden
+        className="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat"
+        style={{ backgroundImage: "url('/bg-hero.jpg')" }}
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
         style={{
           background:
-            'radial-gradient(60% 80% at 80% 10%, rgba(74,222,128,0.10), transparent 60%), radial-gradient(50% 70% at 10% 90%, rgba(45,212,191,0.08), transparent 60%)',
+            'linear-gradient(180deg, rgba(23,24,33,0.82) 0%, rgba(23,24,33,0.6) 45%, rgba(23,24,33,0.95) 100%), radial-gradient(60% 80% at 80% 10%, rgba(74,222,128,0.10), transparent 60%), radial-gradient(50% 70% at 10% 90%, rgba(45,212,191,0.10), transparent 60%)',
         }}
       />
+
       <div className="relative mx-auto max-w-6xl px-4 pb-10 pt-14 sm:pt-20">
         <div className="mx-auto max-w-3xl text-center">
-          <span className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-[#4ade80]/30 bg-[#4ade80]/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-widest text-[#4ade80]">
+          <span
+            className="reveal mb-4 inline-flex items-center gap-1.5 rounded-full border border-[#4ade80]/30 bg-[#4ade80]/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-widest text-[#4ade80] backdrop-blur-sm"
+            style={{ transitionDelay: '0ms' }}
+          >
             <ShieldCheck className="size-3.5" /> 100% no seu navegador · sem upload · sem cadastro
           </span>
-          <h1 className="text-4xl font-black uppercase leading-none tracking-tight text-white sm:text-6xl">
-            Vocal Remover <span className="text-[#4ade80]">Web</span>
+          <h1
+            className="reveal text-4xl font-black uppercase leading-none tracking-tight sm:text-6xl"
+            style={{ transitionDelay: '80ms' }}
+          >
+            <span className="text-white">Vocal Remover</span> <span className="text-shine">Web</span>
           </h1>
-          <p className="mx-auto mt-4 max-w-xl text-[15px] leading-relaxed text-[#a5a9bd] sm:text-base">
-            O melhor removedor de vozes da internet — inspirado no Ultimate Vocal Remover — e roda direto
-            no seu navegador, com total privacidade. Seus arquivos nunca saem do seu computador.
+          <p
+            className="reveal mx-auto mt-4 max-w-xl text-[15px] leading-relaxed text-[#a5a9bd] sm:text-base"
+            style={{ transitionDelay: '160ms' }}
+          >
+            Separe vozes e instrumental com IA de verdade, direto no seu navegador, com total privacidade.
+            Seus arquivos nunca saem do seu computador.
           </p>
-          <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+          <div
+            className="reveal mt-7 flex flex-wrap items-center justify-center gap-3"
+            style={{ transitionDelay: '240ms' }}
+          >
             <Button
               size="lg"
-              className="h-12 bg-[#4ade80] px-8 text-[15px] font-bold uppercase tracking-wide text-[#0d1117] shadow-[0_0_28px_rgba(74,222,128,0.3)] hover:bg-[#5ee894]"
+              className="pulse-glow h-12 bg-[#4ade80] px-8 text-[15px] font-bold uppercase tracking-wide text-[#0d1117] transition-transform hover:scale-[1.03] hover:bg-[#5ee894] active:scale-[0.98]"
               onClick={() => document.getElementById('app')?.scrollIntoView({ behavior: 'smooth' })}
             >
               Abrir o App
             </Button>
-            <a
-              href="https://ultimatevocalremover.com/"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-11 items-center gap-1.5 rounded-md px-4 text-[13px] text-[#8f93a8] transition hover:text-white"
+            <Button
+              size="lg"
+              variant="outline"
+              className="h-12 border-[#3d415a] bg-[#1e1f2b]/70 px-6 text-[14px] font-semibold text-[#c3c6d6] backdrop-blur-sm transition hover:border-[#4ade80]/50 hover:bg-[#232532] hover:text-white"
+              onClick={onOpenTutorial}
             >
-              Conheça o UVR5 original <ExternalLink className="size-3.5" />
-            </a>
+              <GraduationCap className="size-4.5 text-[#4ade80]" /> Ver o Tutorial
+            </Button>
+          </div>
+
+          {/* chips de features */}
+          <div
+            className="reveal mt-7 flex flex-wrap items-center justify-center gap-2"
+            style={{ transitionDelay: '320ms' }}
+          >
+            {FEATURES.map((f) => (
+              <span
+                key={f.label}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#33364a] bg-[#1e1f2b]/70 px-3 py-1 text-[11.5px] font-medium text-[#a5a9bd] backdrop-blur-sm transition-colors hover:border-[#4ade80]/40 hover:text-white"
+              >
+                <f.icon className="size-3.5 text-[#4ade80]" /> {f.label}
+              </span>
+            ))}
           </div>
         </div>
 
         {/* mock da interface */}
-        <div className="mx-auto mt-12 max-w-4xl rounded-xl border border-[#33364a] bg-[#1e1f2b] p-4 shadow-2xl">
+        <div className="float-slow mx-auto mt-12 max-w-4xl rounded-xl border border-[#33364a] bg-[#1e1f2b]/85 p-4 shadow-2xl backdrop-blur-md">
           <div className="mb-3 flex items-center gap-1.5">
             <span className="size-2.5 rounded-full bg-[#f87171]" />
             <span className="size-2.5 rounded-full bg-[#fbbf24]" />
@@ -75,25 +155,31 @@ export function LandingHero() {
               {[100, 80, 92, 64].map((wd, i) => (
                 <div key={i} className="h-7 rounded-md border border-[#313548] bg-[#232532]" style={{ width: `${wd}%` }} />
               ))}
-              <div className="h-9 rounded-md bg-[#4ade80]/90" />
+              <div className="h-9 rounded-md bg-[#4ade80]/90 shadow-[0_0_18px_rgba(74,222,128,0.35)]" />
             </div>
             <div className="col-span-3 space-y-2">
-              <div className="flex h-20 items-end gap-1 rounded-md border border-[#313548] bg-[#161722] p-2">
+              <div className="relative flex h-20 items-end gap-1 overflow-hidden rounded-md border border-[#313548] bg-[#161722] p-2">
                 {Array.from({ length: 48 }).map((_, i) => (
                   <div
                     key={i}
-                    className="flex-1 rounded-sm"
+                    className="bar-dance flex-1 rounded-sm motion-reduce:animate-none"
                     style={{
                       height: `${18 + Math.abs(Math.sin(i * 0.7)) * 70}%`,
                       backgroundColor: i % 3 === 0 ? '#fbbf24' : i % 3 === 1 ? '#2dd4bf' : '#8b8fa3',
                       opacity: 0.75,
+                      animationDelay: `${(i % 12) * 0.13}s`,
+                      animationDuration: `${1.4 + (i % 5) * 0.18}s`,
                     }}
                   />
                 ))}
+                <div aria-hidden className="scan-line absolute inset-y-1 w-px bg-gradient-to-b from-transparent via-[#4ade80]/70 to-transparent" />
               </div>
               <div className="grid grid-cols-4 gap-2">
                 {['Vozes', 'Instrumental', 'Bateria', 'Baixo'].map((label, i) => (
-                  <div key={label} className="rounded-md border border-[#313548] bg-[#232532] px-2 py-1.5 text-center text-[10px] text-[#a5a9bd]">
+                  <div
+                    key={label}
+                    className="rounded-md border border-[#313548] bg-[#232532] px-2 py-1.5 text-center text-[10px] text-[#a5a9bd] transition-colors hover:border-[#4ade80]/40 hover:text-white"
+                  >
                     {label}
                     <span className="mx-auto mt-1 block h-1 w-8 rounded" style={{ backgroundColor: ['#fbbf24', '#2dd4bf', '#c084fc', '#22d3ee'][i] }} />
                   </div>
@@ -105,12 +191,15 @@ export function LandingHero() {
 
         {/* passos */}
         <div className="mx-auto mt-12 grid max-w-4xl gap-3 sm:grid-cols-3">
-          {STEPS.map((s) => (
-            <div key={s.title} className="rounded-lg border border-[#313548] bg-[#232532] p-4">
+          {STEPS.map((s, i) => (
+            <SpotCard key={s.title} className="reveal p-4" >
               <s.icon className="mb-2 size-5 text-[#4ade80]" />
               <h3 className="text-[14px] font-bold text-[#e2e4ef]">{s.title}</h3>
               <p className="mt-1 text-[12.5px] leading-relaxed text-[#8f93a8]">{s.text}</p>
-            </div>
+              <span aria-hidden className="pointer-events-none absolute -right-3 -top-4 text-[64px] font-black leading-none text-white/[0.04]">
+                {i + 1}
+              </span>
+            </SpotCard>
           ))}
         </div>
       </div>
