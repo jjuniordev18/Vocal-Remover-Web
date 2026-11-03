@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
-import { AudioLines, Download, GraduationCap, Info, UploadCloud, ShieldCheck, Cpu, Mic2 } from 'lucide-react';
+import { AudioLines, Download, GraduationCap, Info, UploadCloud, ShieldCheck, Cpu, Mic2, ArrowLeftRight, SlidersHorizontal } from 'lucide-react';
 import { PwaRegister, PwaInstallButton } from '@/components/uvr/pwa-register';
 import { Hint } from '@/components/uvr/hint';
 import { useReveal } from '@/hooks/use-reveal';
@@ -52,6 +52,43 @@ function ScrollProgress() {
         style={{ transform: 'scaleX(0)' }}
       />
     </div>
+  );
+}
+
+/** Faixa de dicas sob o player: atalhos e recursos reais do estúdio. */
+function StudioTips() {
+  const tips = [
+    {
+      icon: ArrowLeftRight,
+      title: 'A/B com 1 tecla',
+      text: 'Com uma faixa selecionada, pressione B para alternar entre ela e o Original no mesmo ponto da música.',
+    },
+    {
+      icon: SlidersHorizontal,
+      title: 'Mixer ao vivo',
+      text: 'No modo Mixer, mute/solo e volume por stem — vozes, instrumental, bateria e baixo — em tempo real.',
+    },
+    {
+      icon: ShieldCheck,
+      title: 'Privacidade por construção',
+      text: 'Decodificação, IA e exportação acontecem no seu dispositivo. Nenhum áudio é enviado a servidores.',
+    },
+  ];
+  return (
+    <section aria-label="Dicas do estúdio" className="grid gap-3 sm:grid-cols-3">
+      {tips.map((t) => (
+        <div
+          key={t.title}
+          className="rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)] p-3 transition-colors hover:border-[var(--line-accent)]"
+        >
+          <div className="flex items-center gap-1.5">
+            <t.icon className="size-4 shrink-0 text-[var(--accent)]" />
+            <span className="text-[12px] font-bold text-[var(--text-1)]">{t.title}</span>
+          </div>
+          <p className="mt-1 text-[11.5px] leading-snug text-[var(--text-4)]">{t.text}</p>
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -155,7 +192,7 @@ export default function Home() {
         <LandingHero />
 
         {/* APP */}
-        <section id="app" className="relative mx-auto w-full max-w-6xl scroll-mt-16 px-4 py-8">
+        <section id="app" className="relative mx-auto w-full max-w-6xl scroll-mt-16 overflow-x-clip px-4 py-8">
           {/* aurora decorativa atrás do estúdio (mesma linguagem da landing) */}
           <div
             aria-hidden
@@ -168,14 +205,15 @@ export default function Home() {
 
           <div className="grid gap-4 lg:grid-cols-[360px_1fr]">
             {/* coluna esquerda: controles */}
-            <div>
+            <div className="min-w-0">
               <ControlPanel onOpenDownloads={() => setDownloadsOpen(true)} />
             </div>
 
             {/* coluna direita: fila + player */}
-            <div className="space-y-4">
+            <div className="min-w-0 space-y-4">
               <FileQueue />
               <PlayerPanel />
+              <StudioTips />
             </div>
           </div>
         </section>

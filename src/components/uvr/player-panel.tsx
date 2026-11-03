@@ -22,7 +22,7 @@ import { Slider } from '@/components/ui/slider';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
-  Play, Pause, Square, Download, FileArchive, Volume1, Volume2, VolumeX, Headphones, FlipHorizontal2, Gauge, Save, Waves, Captions, ArrowLeftRight, FolderOutput, Database, Trash2,
+  Play, Pause, Square, Download, FileArchive, Volume1, Volume2, VolumeX, Minus, Plus, Headphones, FlipHorizontal2, Gauge, Save, Waves, Captions, ArrowLeftRight, FolderOutput, Database, Trash2, Sparkles,
 } from 'lucide-react';
 import { Hint } from './hint';
 
@@ -47,6 +47,7 @@ export function PlayerPanel() {
   const setCustomVariant = useStudio((s) => s.setCustomVariant);
   const setSettings = useStudio((s) => s.setSettings);
   const addLog = useStudio((s) => s.addLog);
+  const addDemo = useStudio((s) => s.addDemo);
   const lyricsMap = useStudio((s) => s.lyrics);
   const lyricDoc: LyricDoc | undefined = file ? lyricsMap[file.id] : undefined;
 
@@ -399,11 +400,37 @@ export function PlayerPanel() {
   };
 
   if (!file) {
+    // Estado vazio útil: guia de 3 passos + atalho para o tom demo.
+    // (sem h-full — não estica para igualar a coluna de controles)
+    const emptySteps = [
+      { n: '1', text: 'Arraste uma música para a janela ou selecione a entrada.' },
+      { n: '2', text: 'A separação roda no seu dispositivo — DSP instantâneo ou IA.' },
+      { n: '3', text: 'Ouça os stems, mixe e baixe em WAV ou MP3.' },
+    ];
     return (
-      <div className="flex h-full min-h-64 flex-col items-center justify-center rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)] p-8 text-center">
-        <Waves className="mb-3 size-10 text-[var(--line-accent)]" />
-        <p className="text-[14px] text-[var(--text-4)]">Selecione um arquivo na fila para ouvir e baixar os stems.</p>
-        <p className="mt-1 text-[12px] text-[var(--text-6)]">Depois de processar, troque entre Original / Vozes / Instrumental ao vivo.</p>
+      <div className="rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)] p-6">
+        <div className="flex flex-col items-center text-center">
+          <Waves className="mb-2 size-9 text-[var(--line-accent)]" />
+          <p className="text-[14px] font-semibold text-[var(--text-2)]">Player vazio — selecione um arquivo na fila</p>
+          <p className="mt-0.5 text-[12px] text-[var(--text-5)]">Depois de processar, troque entre Original / Vozes / Instrumental ao vivo.</p>
+          <Button
+            size="sm"
+            className="mt-3 h-8 bg-[var(--accent)] px-3 text-[12px] font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+            onClick={() => void addDemo()}
+          >
+            <Sparkles className="size-3.5" /> Gerar tom de demonstração
+          </Button>
+        </div>
+        <div className="mt-4 grid gap-2 border-t border-[var(--line)] pt-3 sm:grid-cols-3">
+          {emptySteps.map((s) => (
+            <div key={s.n} className="flex items-start gap-2">
+              <span className="grid size-5 shrink-0 place-items-center rounded-full bg-[var(--accent)]/15 text-[10px] font-black text-[var(--accent)]">
+                {s.n}
+              </span>
+              <span className="text-[11.5px] leading-snug text-[var(--text-4)]">{s.text}</span>
+            </div>
+          ))}
+        </div>
       </div>
     );
   }
@@ -463,7 +490,7 @@ export function PlayerPanel() {
           />
 
           {/* transporte */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Hint label={playing ? 'Pausar — mantém a posição atual' : 'Tocar a variante selecionada'}>
               <Button size="icon" className="size-10 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]" onClick={togglePlay} disabled={!done} aria-label={playing ? 'Pausar' : 'Tocar'}>
                 {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
@@ -490,8 +517,8 @@ export function PlayerPanel() {
                 </Button>
               </Hint>
             )}
-            <span className="ml-1 font-mono text-[13px] text-[var(--text-2)]">{fmtTime(position)} <span className="text-[var(--text-5)]">/ {fmtTime(duration)}</span></span>
-            <div className="flex-1" />
+            <span className="ml-1 hidden min-[440px]:inline font-mono text-[13px] text-[var(--text-2)]">{fmtTime(position)} <span className="text-[var(--text-5)]">/ {fmtTime(duration)}</span></span>
+            <div className="min-w-2 flex-1" />
             {/* volume mestre */}
             <Hint label={settings.volumeMuted ? 'Som silenciado — clique para voltar' : 'Silenciar'}>
               <Button
@@ -510,6 +537,22 @@ export function PlayerPanel() {
                 )}
               </Button>
             </Hint>
+            {/* −/+ em degraus de 5% — funciona também no mobile (o slider só aparece em sm+) */}
+            <Hint label="Diminuir volume (−5%)">
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-8 shrink-0 text-[var(--text-4)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]"
+                onClick={() => {
+                  const next = Math.max(0, Number((settings.volume - 0.05).toFixed(2)));
+                  setSettings({ volume: next, volumeMuted: false });
+                }}
+                disabled={settings.volume <= 0}
+                aria-label="Diminuir volume"
+              >
+                <Minus className="size-4" />
+              </Button>
+            </Hint>
             <Slider
               value={[settings.volumeMuted ? 0 : settings.volume]}
               min={0}
@@ -519,6 +562,24 @@ export function PlayerPanel() {
               aria-label="Volume geral"
               className="hidden w-24 shrink-0 py-1 [&_[role=slider]]:border-[var(--accent)] [&_[role=slider]]:bg-[var(--accent)] sm:block"
             />
+            <Hint label="Aumentar volume (+5%) — vai até 150% para realçar detalhes">
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-8 shrink-0 text-[var(--text-4)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]"
+                onClick={() => {
+                  const next = Math.min(1.5, Number((settings.volume + 0.05).toFixed(2)));
+                  setSettings({ volume: next, volumeMuted: false });
+                }}
+                disabled={settings.volume >= 1.5}
+                aria-label="Aumentar volume"
+              >
+                <Plus className="size-4" />
+              </Button>
+            </Hint>
+            <span className="hidden w-10 shrink-0 text-right font-mono text-[10.5px] tabular-nums text-[var(--text-5)] sm:inline">
+              {Math.round((settings.volumeMuted ? 0 : settings.volume) * 100)}%
+            </span>
             {mode === 'mixer' && (
               <span className="flex items-center gap-1 text-[11px] text-[var(--text-4)]"><Headphones className="size-3.5" /> mixer ao vivo</span>
             )}

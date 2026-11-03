@@ -216,7 +216,7 @@ export function FileQueue() {
                     <StatusIcon status={f.status} />
                     <p className="truncate text-[13px] text-[var(--text-1)]" title={f.name}>{f.name}</p>
                   </div>
-                  <p className="mt-0.5 truncate text-[11px] text-[var(--text-4)]">
+                  <p className="mt-0.5 break-words text-[11px] text-[var(--text-4)] sm:truncate">
                     {f.status === 'processando' ? (
                       <>
                         {f.statusText} {f.progress > 0 && f.progress < 1 ? `— ${Math.round(f.progress * 100)}%` : ''}
