@@ -148,8 +148,26 @@ export function Spectrogram({ data, height = 220 }: { data: StereoData | null; h
         </div>
       )}
       {!data && (
-        <div className="flex h-full items-center justify-center text-[13px] text-[var(--text-6)]">
-          Nenhuma variante selecionada
+        <div className="flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center">
+          <div aria-hidden className="flex items-end gap-1.5">
+            {[12, 26, 16, 34, 20, 30, 14].map((h, i) => (
+              <span
+                key={i}
+                className="bar-dance w-1.5 rounded-sm bg-gradient-to-t from-[var(--accent)]/70 to-[#2dd4bf]/70 motion-reduce:animate-none"
+                style={{
+                  height: h,
+                  opacity: 0.85,
+                  animationDelay: `${(i * 0.13).toFixed(2)}s`,
+                  animationDuration: '1.4s',
+                }}
+              />
+            ))}
+          </div>
+          <p className="text-[12.5px] font-medium text-[var(--text-4)]">O espectrograma aparece aqui</p>
+          <p className="max-w-sm text-[11px] leading-snug text-[var(--text-6)]">
+            Carregue uma música na fila — o mapa de frequências (graves embaixo, agudos em cima) é desenhado
+            em tempo real a partir do áudio selecionado.
+          </p>
         </div>
       )}
       <span className="pointer-events-none absolute right-2 top-1.5 rounded bg-black/50 px-1.5 py-0.5 text-[10px] text-[#c8cad8]">20 Hz → 20 kHz (log)</span>

@@ -16,7 +16,9 @@ import { Progress } from '@/components/ui/progress';
 import { pickOutDir } from '@/lib/save';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { FolderInput, FolderOutput, Download, Play, Pause, X, ChevronDown, Sparkles, Zap, Info, BookmarkPlus, Trash2 } from 'lucide-react';
+import { Hint } from './hint';
+import { FolderInput, FolderOutput, Download, Play, Pause, X, ChevronDown, Sparkles, Zap, Info, BookmarkPlus, Trash2, Cpu, SlidersHorizontal, Wand2, AudioLines } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 
 const PRESET_HINTS: Record<string, string> = {
   'builtin-karaoke': 'IA · backing vocals reduzidos · saída MP3 320 kbps',
@@ -24,10 +26,27 @@ const PRESET_HINTS: Record<string, string> = {
   'builtin-sample': 'IA · primeiros 30 s · só o instrumental (para samplar)',
 };
 
-function Group({ title, children }: { title: string; children: React.ReactNode }) {
+/**
+ * Card de grupo do painel: halo “spotlight” que segue o cursor (efeito da
+ * landing) + reveal on scroll + ícone temático no título.
+ */
+function Group({ title, icon: Icon, children }: { title: string; icon: LucideIcon; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
   return (
-    <div className="rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)] p-3 transition-colors duration-300 hover:border-[var(--line-hover)]">
-      <h3 className="mb-2.5 text-[11px] font-bold uppercase tracking-widest text-[var(--text-4)]">{title}</h3>
+    <div
+      ref={ref}
+      onMouseMove={(e) => {
+        const el = ref.current;
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        el.style.setProperty('--mx', `${e.clientX - r.left}px`);
+        el.style.setProperty('--my', `${e.clientY - r.top}px`);
+      }}
+      className="spot-card reveal rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)] p-3 transition-colors duration-300 hover:border-[var(--line-hover)]"
+    >
+      <h3 className="mb-2.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-[var(--text-4)]">
+        <Icon className="size-3.5 text-[var(--accent)]" /> {title}
+      </h3>
       <div className="space-y-2.5">{children}</div>
     </div>
   );
@@ -165,7 +184,7 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
       />
 
       {/* PRESETS */}
-      <Group title="Presets">
+      <Group title="Presets" icon={BookmarkPlus}>
         <div className="flex items-center gap-1.5">
           <Select value={presetId} onValueChange={choosePreset}>
             <SelectTrigger className="h-9 flex-1 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)]">
@@ -186,9 +205,11 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
             </SelectContent>
           </Select>
           {activeCustom && (
-            <Button size="icon" variant="outline" className="size-9 shrink-0 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[var(--text-4)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)]" onClick={deletePreset} aria-label={`Excluir preset ${activeCustom.name}`} title="Excluir este preset">
-              <Trash2 className="size-4" />
-            </Button>
+            <Hint label={`Excluir o preset “${activeCustom.name}”`}>
+              <Button size="icon" variant="outline" className="size-9 shrink-0 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[var(--text-4)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)]" onClick={deletePreset} aria-label={`Excluir preset ${activeCustom.name}`}>
+                <Trash2 className="size-4" />
+              </Button>
+            </Hint>
           )}
         </div>
         <p className="text-[11.5px] leading-snug text-[var(--text-4)]">
@@ -197,14 +218,18 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
       </Group>
 
       {/* ENTRADA */}
-      <Group title="Entrada">
+      <Group title="Entrada" icon={FolderInput}>
         <div className="grid grid-cols-2 gap-2">
-          <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => inputRef.current?.click()}>
-            <FolderInput className="size-4" /> Selecionar Entrada
-          </Button>
-          <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => void pickOutDir()} title="Escolher pasta de saída (navegadores com File System Access API)">
-            <FolderOutput className="size-4" /> {s.outDirName ? `Saída: ${s.outDirName}` : 'Selecionar Saída'}
-          </Button>
+          <Hint label="Escolher arquivos MP3, WAV, FLAC, OGG ou M4A — nada é enviado para a internet" side="bottom">
+            <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => inputRef.current?.click()}>
+              <FolderInput className="size-4" /> Selecionar Entrada
+            </Button>
+          </Hint>
+          <Hint label="Escolher pasta de saída (navegadores com File System Access API) — os downloads vão direto para lá" side="bottom">
+            <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => void pickOutDir()}>
+              <FolderOutput className="size-4" /> {s.outDirName ? `Saída: ${s.outDirName}` : 'Selecionar Saída'}
+            </Button>
+          </Hint>
         </div>
         <CheckRow id="sample" label="Modo Amostra — só os primeiros 30 s" checked={s.settings.sampleMode} onChange={(v) => applySettings({ sampleMode: v })} hint="Processa apenas 30 segundos — ideal para testar modelos e configurações antes de rodar a música inteira" />
         <CheckRow
@@ -214,17 +239,26 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
           onChange={(v) => applySettings({ autoProcess: v })}
           hint="Separa as vozes assim que o arquivo carrega e refaz a separação quando você muda um ajuste. Desative para montar a fila primeiro."
         />
-        <button
-          type="button"
-          onClick={() => void s.addDemo()}
-          className="w-full rounded-md border border-dashed border-[var(--line-accent)] px-3 py-1.5 text-center text-[12px] text-[var(--text-4)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
-        >
-          Não tem um arquivo? Gerar tom de demonstração
-        </button>
+        <CheckRow
+          id="persist"
+          label="Manter projetos ao recarregar a página"
+          checked={s.settings.persistProjects}
+          onChange={(v) => applySettings({ persistProjects: v })}
+          hint="Salva a fila e os stems no armazenamento local (IndexedDB) — ao reabrir o app, tudo volta como estava. Gerencie o cache na aba Ferramentas."
+        />
+        <Hint label="Gera um tom sintético com voz central, backing lateral, baixo e percussão — para testar o app sem um arquivo próprio" side="bottom">
+          <button
+            type="button"
+            onClick={() => void s.addDemo()}
+            className="w-full rounded-md border border-dashed border-[var(--line-accent)] px-3 py-1.5 text-center text-[12px] text-[var(--text-4)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+          >
+            Não tem um arquivo? Gerar tom de demonstração
+          </button>
+        </Hint>
       </Group>
 
       {/* MÉTODO */}
-      <Group title="Método de Processamento">
+      <Group title="Método de Processamento" icon={Cpu}>
         <Select value={s.settings.engine} onValueChange={(v) => applySettings({ engine: v as 'ia' | 'dsp' })}>
           <SelectTrigger className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)]">
             <SelectValue />
@@ -246,9 +280,11 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
                 <span className="truncate">HTDemucs · ONNX</span>
                 <span className={`ml-2 text-[11px] ${s.model.status === 'pronto' ? 'text-[var(--accent)]' : 'text-[var(--text-4)]'}`}>{modelBadge}</span>
               </div>
-              <Button size="sm" variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] px-2.5 text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={onOpenDownloads}>
-                <Download className="size-4" />
-              </Button>
+              <Hint label="Baixa o modelo HTDemucs ONNX (~164 MB) do Hugging Face — fica em cache no navegador para as próximas visitas">
+                <Button size="sm" variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] px-2.5 text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={onOpenDownloads} aria-label="Central de downloads do modelo">
+                  <Download className="size-4" />
+                </Button>
+              </Hint>
             </div>
 
             <CheckRow id="gpu" label="GPU Conversion (WebGPU)" checked={s.settings.gpu && hasWebGpu} onChange={(v) => applySettings({ gpu: v })} disabled={!hasWebGpu} hint={hasWebGpu ? 'Usa a GPU via WebGPU — muito mais rápido' : 'Este navegador não suporta WebGPU — usando WASM (CPU)'} />
@@ -298,7 +334,7 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
       </Group>
 
       {/* SAÍDA */}
-      <Group title="Saída">
+      <Group title="Saída" icon={SlidersHorizontal}>
         <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
           <CheckRow id="onlyv" label="Apenas Vozes" checked={s.settings.onlyVocals} onChange={(v) => applySettings({ onlyVocals: v })} />
           <CheckRow id="onlyi" label="Apenas Instrumental" checked={s.settings.onlyInstrumental} onChange={(v) => applySettings({ onlyInstrumental: v })} />
@@ -317,7 +353,7 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
       </Group>
 
       {/* PÓS-PROCESSAMENTO */}
-      <Group title="Pós-processamento">
+      <Group title="Pós-processamento" icon={Wand2}>
         <div>
           <div className="mb-1 flex items-center justify-between text-[12px] text-[var(--text-4)]">
             <span>Ganho de Saída</span>
@@ -334,7 +370,7 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
       </Group>
 
       {/* FORMATO */}
-      <Group title="Formato de Saída">
+      <Group title="Formato de Saída" icon={AudioLines}>
         <RadioGroup value={s.settings.format} onValueChange={(v) => applySettings({ format: v as 'wav' | 'mp3' })} className="flex gap-4">
           <div className="flex items-center gap-2">
             <RadioGroupItem value="wav" id="fmt-wav" className="border-[var(--line-hover)] text-[var(--accent)]" />
@@ -395,7 +431,7 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
           </div>
         ) : (
           <Button
-            className={`h-11 w-full bg-[var(--accent)] text-[15px] font-bold uppercase tracking-wide text-[var(--accent-fg)] shadow-[0_0_18px_rgba(74,222,128,0.25)] hover:bg-[var(--accent-hover)] ${anyQueued && !s.settings.autoProcess ? 'animate-pulse' : ''}`}
+            className={`h-11 w-full bg-[var(--accent)] text-[15px] font-bold uppercase tracking-wide text-[var(--accent-fg)] shadow-[0_0_18px_rgba(74,222,128,0.25)] hover:bg-[var(--accent-hover)] ${anyQueued && !s.settings.autoProcess ? 'pulse-glow' : ''}`}
             onClick={() => void s.startProcessing()}
             disabled={!anyQueued}
           >

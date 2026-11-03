@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStudio, APP_BUILD } from '@/lib/studio-store';
 import type { FileItem, VariantKey } from '@/lib/types';
-import { VARIANT_COLORS, VARIANT_LABELS, fmtTime } from '@/lib/types';
+import { VARIANT_COLORS, VARIANT_LABELS, fmtTime, fmtBytes } from '@/lib/types';
+import { projectsUsage } from '@/lib/project-db';
 import { encodeWavBlob } from '@/lib/audio/decode';
 import { encodeMp3Blob } from '@/lib/audio/mp3';
 import { dspKaraoke } from '@/lib/audio/dsp';
@@ -21,8 +22,9 @@ import { Slider } from '@/components/ui/slider';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
-  Play, Pause, Square, Download, FileArchive, Volume2, VolumeX, Headphones, FlipHorizontal2, Gauge, Save, Waves, Captions, ArrowLeftRight, FolderOutput,
+  Play, Pause, Square, Download, FileArchive, Volume1, Volume2, VolumeX, Headphones, FlipHorizontal2, Gauge, Save, Waves, Captions, ArrowLeftRight, FolderOutput, Database, Trash2,
 } from 'lucide-react';
+import { Hint } from './hint';
 
 // ------------------------------------------------------------------ utils
 
@@ -43,6 +45,7 @@ export function PlayerPanel() {
   const settings = useStudio((s) => s.settings);
   const ensureVariant = useStudio((s) => s.ensureVariant);
   const setCustomVariant = useStudio((s) => s.setCustomVariant);
+  const setSettings = useStudio((s) => s.setSettings);
   const addLog = useStudio((s) => s.addLog);
   const lyricsMap = useStudio((s) => s.lyrics);
   const lyricDoc: LyricDoc | undefined = file ? lyricsMap[file.id] : undefined;
@@ -57,30 +60,45 @@ export function PlayerPanel() {
   const [speedPreserve, setSpeedPreserve] = useState(true);
   const [zipping, setZipping] = useState(false);
 
-  // Comparação A/B: segurar o botão troca temporariamente para o Original;
-  // soltar volta para a variante que estava tocando.
-  const [abHold, setAbHold] = useState(false);
-  const prevModeRef = useRef<VariantKey | 'mixer' | null>(null);
+  // Comparação A/B real: um clique alterna entre a variante escolhida (A) e o
+  // Original (B) no mesmo ponto da música — posição e estado de reprodução
+  // preservados. Atalho: tecla B.
+  const [abSide, setAbSide] = useState<'a' | 'b'>('a');
+  const abPrevRef = useRef<VariantKey | 'mixer' | null>(null);
 
-  const abDown = () => {
-    if (!file || file.status !== 'concluido' || mode === 'original') return;
-    prevModeRef.current = mode;
-    setAbHold(true);
-    setMode('original');
-    if (playing) startPlayback(position);
-  };
-  const abUp = () => {
-    if (!abHold) return;
-    setAbHold(false);
-    const back = prevModeRef.current;
-    prevModeRef.current = null;
-    if (back && back !== 'original') {
-      setMode(back);
+  const toggleAb = () => {
+    if (!file || file.status !== 'concluido') return;
+    if (abSide === 'a') {
+      if (mode === 'original') return;
+      abPrevRef.current = mode;
+      setAbSide('b');
+      setMode('original');
       if (playing) startPlayback(position);
+    } else {
+      const back = abPrevRef.current;
+      abPrevRef.current = null;
+      setAbSide('a');
+      if (back && back !== 'original') {
+        setMode(back);
+        if (playing) startPlayback(position);
+      }
     }
   };
 
+  // Atalho de teclado: "B" alterna o A/B (ignora campos de texto)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'b' && e.key !== 'B') return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      toggleAb();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
   const ctxRef = useRef<AudioContext | null>(null);
+  const masterGainRef = useRef<GainNode | null>(null);
   const sourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const startRef = useRef(0); // ctx.currentTime - position
   const bufCacheRef = useRef(new Map<string, AudioBuffer>());
@@ -164,7 +182,14 @@ export function PlayerPanel() {
   const startPlayback = useCallback(
     (offset: number, mixerOverride?: MixerState) => {
       if (!file) return;
-      if (!ctxRef.current) ctxRef.current = new AudioContext();
+      if (!ctxRef.current) {
+        ctxRef.current = new AudioContext();
+        // Ganho mestre (volume geral) entre os stems e a saída
+        const st = useStudio.getState().settings;
+        masterGainRef.current = ctxRef.current.createGain();
+        masterGainRef.current.gain.value = st.volumeMuted ? 0 : st.volume;
+        masterGainRef.current.connect(ctxRef.current.destination);
+      }
       const ctx = ctxRef.current;
       void ctx.resume();
       stopSources();
@@ -185,7 +210,7 @@ export function PlayerPanel() {
           gainVal = m || (solo && solo !== v) ? 0 : (mx.gain[v] ?? 1);
         }
         g.gain.value = gainVal;
-        src.connect(g).connect(ctx.destination);
+        src.connect(g).connect(masterGainRef.current ?? ctx.destination);
         src.start(0, Math.min(offset, Math.max(0, buf.duration - 0.01)));
         nodes.push(src);
       }
@@ -240,8 +265,18 @@ export function PlayerPanel() {
 
   const switchMode = (v: VariantKey | 'mixer') => {
     setMode(v);
+    abPrevRef.current = null;
+    setAbSide('a');
     if (playing) startPlayback(position);
   };
+
+  // Volume mestre ao vivo — aplica no GainNode sem recriar as fontes
+  useEffect(() => {
+    const g = masterGainRef.current;
+    const ctx = ctxRef.current;
+    if (!g || !ctx) return;
+    g.gain.setTargetAtTime(settings.volumeMuted ? 0 : settings.volume, ctx.currentTime, 0.02);
+  }, [settings.volume, settings.volumeMuted]);
 
   // ---------------------------------------------------------------- download
 
@@ -429,32 +464,61 @@ export function PlayerPanel() {
 
           {/* transporte */}
           <div className="flex items-center gap-2">
-            <Button size="icon" className="size-10 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]" onClick={togglePlay} disabled={!done} aria-label={playing ? 'Pausar' : 'Tocar'}>
-              {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
-            </Button>
-            <Button size="icon" variant="outline" className="size-9 rounded-full border-[var(--line-accent)] text-[var(--text-2)] hover:bg-[var(--bg-hover)]" onClick={stopAll} disabled={!done} aria-label="Parar">
-              <Square className="size-3.5 fill-current" />
-            </Button>
-            {/* A/B: segure para ouvir o Original; solte para voltar */}
-            {done && (
-              <Button
-                size="sm"
-                variant="outline"
-                className={`h-9 select-none border px-3 text-[12px] font-bold ${abHold ? 'border-[var(--warn)] bg-[var(--warn)]/15 text-[var(--warn)]' : 'border-[var(--line-accent)] bg-transparent text-[var(--text-3)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]'} ${mode === 'original' ? 'opacity-40' : ''}`}
-                onPointerDown={abDown}
-                onPointerUp={abUp}
-                onPointerLeave={abUp}
-                onPointerCancel={abUp}
-                onContextMenu={(e) => e.preventDefault()}
-                disabled={mode === 'original'}
-                title="Segure para ouvir o Original e solte para voltar — compare em tempo real"
-                aria-label="Comparação A/B: segurar para ouvir o Original"
-              >
-                <ArrowLeftRight className={`size-3.5 ${abHold ? 'animate-pulse' : ''}`} /> A/B
+            <Hint label={playing ? 'Pausar — mantém a posição atual' : 'Tocar a variante selecionada'}>
+              <Button size="icon" className="size-10 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]" onClick={togglePlay} disabled={!done} aria-label={playing ? 'Pausar' : 'Tocar'}>
+                {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
               </Button>
+            </Hint>
+            <Hint label="Parar e voltar ao início">
+              <Button size="icon" variant="outline" className="size-9 rounded-full border-[var(--line-accent)] text-[var(--text-2)] hover:bg-[var(--bg-hover)]" onClick={stopAll} disabled={!done} aria-label="Parar">
+                <Square className="size-3.5 fill-current" />
+              </Button>
+            </Hint>
+            {/* A/B real: clique alterna entre a variante e o Original no mesmo ponto */}
+            {done && (
+              <Hint label="A/B real: clique para alternar entre a faixa selecionada (A) e o Original (B) no mesmo ponto da música — posição e reprodução preservados. Atalho: tecla B">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className={`h-9 select-none border px-3 text-[12px] font-bold ${abSide === 'b' ? 'border-[var(--warn)] bg-[var(--warn)]/15 text-[var(--warn)]' : 'border-[var(--line-accent)] bg-transparent text-[var(--text-3)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]'} ${mode === 'original' && abSide === 'a' ? 'opacity-40' : ''}`}
+                  onClick={toggleAb}
+                  disabled={mode === 'original' && abSide === 'a'}
+                  aria-label="Comparação A/B: alterna entre a variante selecionada e o Original mantendo a posição"
+                >
+                  <ArrowLeftRight className={`size-3.5 ${abSide === 'b' ? 'animate-pulse' : ''}`} /> A/B
+                  {abSide === 'b' && <span className="ml-1 hidden sm:inline">· Original</span>}
+                </Button>
+              </Hint>
             )}
             <span className="ml-1 font-mono text-[13px] text-[var(--text-2)]">{fmtTime(position)} <span className="text-[var(--text-5)]">/ {fmtTime(duration)}</span></span>
             <div className="flex-1" />
+            {/* volume mestre */}
+            <Hint label={settings.volumeMuted ? 'Som silenciado — clique para voltar' : 'Silenciar'}>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-8 shrink-0 text-[var(--text-4)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]"
+                onClick={() => setSettings({ volumeMuted: !settings.volumeMuted })}
+                aria-label={settings.volumeMuted ? 'Ativar som' : 'Silenciar'}
+              >
+                {settings.volumeMuted || settings.volume === 0 ? (
+                  <VolumeX className="size-4" />
+                ) : settings.volume < 0.5 ? (
+                  <Volume1 className="size-4" />
+                ) : (
+                  <Volume2 className="size-4" />
+                )}
+              </Button>
+            </Hint>
+            <Slider
+              value={[settings.volumeMuted ? 0 : settings.volume]}
+              min={0}
+              max={1.5}
+              step={0.05}
+              onValueChange={([v]) => setSettings({ volume: v, volumeMuted: v === 0 })}
+              aria-label="Volume geral"
+              className="hidden w-24 shrink-0 py-1 [&_[role=slider]]:border-[var(--accent)] [&_[role=slider]]:bg-[var(--accent)] sm:block"
+            />
             {mode === 'mixer' && (
               <span className="flex items-center gap-1 text-[11px] text-[var(--text-4)]"><Headphones className="size-3.5" /> mixer ao vivo</span>
             )}
@@ -520,16 +584,22 @@ export function PlayerPanel() {
                 <Save className="mr-1 size-3.5" /> Baixar ({settings.format.toUpperCase()})
               </span>
               {file.available.map((v) => (
-                <Button key={v} size="sm" variant="outline" className="h-7 border-[var(--line-accent)] bg-[var(--bg-elev2)] px-2.5 text-[11px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => void downloadVariant(file, v)}>
-                  <Download className="size-3" /> {VARIANT_LABELS[v]}
-                </Button>
+                <Hint key={v} label={`Baixar ${VARIANT_LABELS[v]} em ${settings.format.toUpperCase()}${settings.format === 'mp3' ? ` ${settings.mp3Kbps} kbps` : ' 16 bits'}`}>
+                  <Button size="sm" variant="outline" className="h-7 border-[var(--line-accent)] bg-[var(--bg-elev2)] px-2.5 text-[11px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => void downloadVariant(file, v)}>
+                    <Download className="size-3" /> {VARIANT_LABELS[v]}
+                  </Button>
+                </Hint>
               ))}
-              <Button size="sm" variant="outline" className="ml-auto h-7 border-[var(--accent)]/40 px-2.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/10" onClick={() => void downloadZip(file)} disabled={zipping}>
-                <FileArchive className="size-3" /> {zipping ? 'Gerando…' : 'Baixar tudo (ZIP)'}
-              </Button>
-              <Button size="sm" variant="outline" className="h-7 border-[var(--line-accent)] px-2.5 text-[11px] text-[var(--text-3)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => void downloadProject(file)} title="Exporta ajustes + letra sincronizada como projeto (.json) para reaproveitar depois">
-                <FolderOutput className="size-3" /> Projeto (.json)
-              </Button>
+              <Hint label="Gera um ZIP com todos os stems disponíveis (e a legenda .lrc, se houver letra)">
+                <Button size="sm" variant="outline" className="ml-auto h-7 border-[var(--accent)]/40 px-2.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/10" onClick={() => void downloadZip(file)} disabled={zipping}>
+                  <FileArchive className="size-3" /> {zipping ? 'Gerando…' : 'Baixar tudo (ZIP)'}
+                </Button>
+              </Hint>
+              <Hint label="Exporta os ajustes + letra sincronizada como projeto (.json) para reaproveitar depois">
+                <Button size="sm" variant="outline" className="h-7 border-[var(--line-accent)] px-2.5 text-[11px] text-[var(--text-3)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => void downloadProject(file)}>
+                  <FolderOutput className="size-3" /> Projeto (.json)
+                </Button>
+              </Hint>
             </div>
           )}
         </TabsContent>
@@ -554,7 +624,12 @@ export function PlayerPanel() {
               </SelectContent>
             </Select>
           </div>
-          <SpecData data={done ? (getVariantData(file, specVariant) ?? null) : null} />
+          <SpecData data={getVariantData(file, specVariant) ?? null} />
+          {!done && (
+            <p className="text-[11px] leading-snug text-[var(--text-5)]">
+              Mostrando o <strong className="font-semibold text-[var(--text-3)]">Original</strong> — após a separação, escolha uma variante acima para comparar o espectrograma de cada stem.
+            </p>
+          )}
         </TabsContent>
 
         {/* ------------------------------------------------ FERRAMENTAS */}
@@ -583,6 +658,7 @@ export function PlayerPanel() {
           <Button className="h-9 bg-[var(--accent)] font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]" onClick={applyTools} disabled={!done || (pitch === 0 && speed === 100)}>
             Aplicar ferramentas
           </Button>
+          <ProjectCacheCard />
         </TabsContent>
 
         {/* ------------------------------------------------ LOG */}
@@ -596,6 +672,62 @@ export function PlayerPanel() {
 
 function SpecData({ data }: { data: Parameters<typeof Spectrogram>[0]['data'] }) {
   return <Spectrogram data={data} />;
+}
+
+/**
+ * Cache local de projetos (IndexedDB): mostra quanto está salvo e permite
+ * limpar. É o que faz a fila sobreviver ao refresh da página.
+ */
+function ProjectCacheCard() {
+  const clearProjectCache = useStudio((s) => s.clearProjectCache);
+  const [usage, setUsage] = useState<{ bytes: number; count: number } | null>(null);
+  const [confirming, setConfirming] = useState(false);
+
+  const refresh = useCallback(() => {
+    void projectsUsage().then(setUsage);
+  }, []);
+  useEffect(refresh, [refresh]);
+
+  return (
+    <div className="rounded-md border border-[var(--line-strong)] bg-[var(--bg-elev2)] p-3">
+      <div className="flex items-center gap-2">
+        <Database className="size-4 shrink-0 text-[var(--accent)]" />
+        <span className="text-[12.5px] font-semibold text-[var(--text-2)]">Projetos salvos neste dispositivo</span>
+      </div>
+      <p className="mt-1 text-[11.5px] leading-snug text-[var(--text-4)]">
+        {usage
+          ? `${usage.count} projeto(s) · ${fmtBytes(usage.bytes)} em cache local (IndexedDB, limite ~400 MB). Ao recarregar a página, a fila e os stems voltam automaticamente.`
+          : 'Verificando o armazenamento local…'}
+      </p>
+      {confirming ? (
+        <div className="mt-2 flex items-center gap-2">
+          <Button
+            size="sm"
+            className="h-7 bg-[var(--danger)] px-2.5 text-[11px] font-bold text-[var(--bg-base)] hover:opacity-90"
+            onClick={() => {
+              void clearProjectCache().then(refresh);
+              setConfirming(false);
+            }}
+          >
+            Apagar tudo
+          </Button>
+          <Button size="sm" variant="outline" className="h-7 border-[var(--line-accent)] px-2.5 text-[11px] text-[var(--text-3)] hover:bg-[var(--bg-hover)]" onClick={() => setConfirming(false)}>
+            Cancelar
+          </Button>
+        </div>
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          className="mt-2 h-7 border-[var(--line-accent)] px-2.5 text-[11px] text-[var(--text-3)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)]"
+          disabled={!usage || usage.count === 0}
+          onClick={() => setConfirming(true)}
+        >
+          <Trash2 className="size-3" /> Limpar cache de projetos
+        </Button>
+      )}
+    </div>
+  );
 }
 
 /**

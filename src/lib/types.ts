@@ -64,6 +64,11 @@ export interface Settings {
   format: 'wav' | 'mp3';
   mp3Kbps: 128 | 192 | 320;
   ensemble: boolean;
+  /** Volume mestre do player (0..1,5) — persistido. */
+  volume: number;
+  volumeMuted: boolean;
+  /** Salva os projetos (áudio + stems) no IndexedDB para sobreviver ao refresh. */
+  persistProjects: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -85,6 +90,9 @@ export const DEFAULT_SETTINGS: Settings = {
   format: 'wav',
   mp3Kbps: 192,
   ensemble: false,
+  volume: 1,
+  volumeMuted: false,
+  persistProjects: true,
 };
 
 /** Chaves que afetam o resultado da separação (mudou → reprocura os arquivos concluídos). */

@@ -15,7 +15,9 @@ import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { AudioLines, Download, GraduationCap, Info, UploadCloud, ShieldCheck, Cpu, Mic2 } from 'lucide-react';
-import { PwaRegister } from '@/components/uvr/pwa-register';
+import { PwaRegister, PwaInstallButton } from '@/components/uvr/pwa-register';
+import { Hint } from '@/components/uvr/hint';
+import { useReveal } from '@/hooks/use-reveal';
 
 /** Barra de progresso de leitura no rodapé do header (estilo ScrollTrigger). */
 function ScrollProgress() {
@@ -61,13 +63,17 @@ export default function Home() {
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const dragCount = useRef(0);
+  useReveal();
 
   // Rede de segurança: qualquer erro não tratado aparece no painel de registro
   // (nada falha mais em silêncio — sem isso a fila simplesmente "não anda").
   useEffect(() => {
     installErrorTrap(addLog);
-    // Restaura as preferências salvas (ajustes do estúdio) após o mount
-    void useStudio.persist.rehydrate();
+    // Restaura as preferências salvas (ajustes do estúdio) e, em seguida,
+    // os PROJETOS salvos no IndexedDB — a fila sobrevive ao refresh.
+    void Promise.resolve(useStudio.persist.rehydrate())
+      .then(() => useStudio.getState().restoreProjects())
+      .catch(() => undefined);
   }, [addLog]);
 
   // Drag & drop na janela inteira
@@ -112,28 +118,35 @@ export default function Home() {
             <span className="hidden shrink-0 rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--text-4)] sm:inline-block">{APP_BUILD}</span>
           </div>
           <div className="flex-1" />
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 shrink-0 border-[var(--accent)]/35 bg-[var(--accent)]/10 text-[12px] font-semibold text-[var(--accent)] transition hover:bg-[var(--accent)]/20 hover:text-[var(--accent-hover)]"
-            onClick={() => setTutorialOpen(true)}
-          >
-            <GraduationCap className="size-4" /> <span className="hidden sm:inline">Tutorial</span>
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 w-8 shrink-0 border-[var(--line-accent)] bg-transparent p-0 text-[var(--text-2)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-1)] sm:w-auto sm:px-3"
-            onClick={() => setDownloadsOpen(true)}
-            aria-label="Central de Downloads"
-          >
-            <Download className="size-4" />
-            <span className="hidden text-[12px] sm:inline">Central de Downloads</span>
-          </Button>
+          <Hint label="Passo a passo completo: carregar, separar, ouvir e baixar">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 shrink-0 border-[var(--accent)]/35 bg-[var(--accent)]/10 text-[12px] font-semibold text-[var(--accent)] transition hover:bg-[var(--accent)]/20 hover:text-[var(--accent-hover)]"
+              onClick={() => setTutorialOpen(true)}
+            >
+              <GraduationCap className="size-4" /> <span className="hidden sm:inline">Tutorial</span>
+            </Button>
+          </Hint>
+          <Hint label="Baixe o modelo de IA (HTDemucs) e acompanhe o progresso">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 w-8 shrink-0 border-[var(--line-accent)] bg-transparent p-0 text-[var(--text-2)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-1)] sm:w-auto sm:px-3"
+              onClick={() => setDownloadsOpen(true)}
+              aria-label="Central de Downloads"
+            >
+              <Download className="size-4" />
+              <span className="hidden text-[12px] sm:inline">Central de Downloads</span>
+            </Button>
+          </Hint>
+          <PwaInstallButton />
           <ThemeToggle />
-          <Button size="icon" variant="ghost" className="size-8 shrink-0 text-[var(--text-4)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-1)]" onClick={() => setAboutOpen(true)} aria-label="Sobre o projeto">
-            <Info className="size-4" />
-          </Button>
+          <Hint label="Sobre o projeto — privacidade, tecnologias e como funciona">
+            <Button size="icon" variant="ghost" className="size-8 shrink-0 text-[var(--text-4)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-1)]" onClick={() => setAboutOpen(true)} aria-label="Sobre o projeto">
+              <Info className="size-4" />
+            </Button>
+          </Hint>
         </div>
         <ScrollProgress />
       </header>
@@ -142,7 +155,13 @@ export default function Home() {
         <LandingHero />
 
         {/* APP */}
-        <section id="app" className="mx-auto w-full max-w-6xl scroll-mt-16 px-4 py-8">
+        <section id="app" className="relative mx-auto w-full max-w-6xl scroll-mt-16 px-4 py-8">
+          {/* aurora decorativa atrás do estúdio (mesma linguagem da landing) */}
+          <div
+            aria-hidden
+            className="aurora right-[-3%] top-[36%] -z-10 size-[300px] bg-[var(--accent)]/10 motion-reduce:animate-none"
+            style={{ animationDuration: '20s' }}
+          />
           <h2 className="mb-4 text-[18px] font-bold text-[var(--text-1)]">
             Estúdio de separação <span className="text-[var(--accent)]">·</span> <span className="text-[13px] font-normal text-[var(--text-4)]">tudo processado localmente no seu dispositivo</span>
           </h2>

@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { MonitorDown } from 'lucide-react';
 
 /**
  * Registro do service worker (PWA instalável).
@@ -47,4 +49,51 @@ export async function promptPwaInstall(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Botão "Instalar app" no header: aparece quando o navegador sinaliza que o
+ * PWA é instalável (beforeinstallprompt) e some após a instalação.
+ */
+export function PwaInstallButton() {
+  const [canInstall, setCanInstall] = useState(false);
+
+  useEffect(() => {
+    const onPrompt = (e: Event) => {
+      e.preventDefault();
+      deferredPrompt = e as Event & { prompt: () => Promise<void> };
+      // Já instalado (rodando como app)? Não mostra o botão.
+      if (window.matchMedia('(display-mode: standalone)').matches) return;
+      setCanInstall(true);
+    };
+    const onInstalled = () => {
+      deferredPrompt = null;
+      setCanInstall(false);
+    };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  if (!canInstall) return null;
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="h-8 shrink-0 border-[var(--accent)]/35 bg-[var(--accent)]/10 px-2 text-[12px] font-semibold text-[var(--accent)] transition hover:bg-[var(--accent)]/20 hover:text-[var(--accent-hover)] sm:px-3"
+      onClick={() => {
+        void promptPwaInstall().then((ok) => {
+          if (ok) setCanInstall(false);
+        });
+      }}
+      aria-label="Instalar o app no dispositivo"
+      title="Instalar o Vocal Remover Web como aplicativo (funciona offline)"
+    >
+      <MonitorDown className="size-4" />
+      <span className="hidden md:inline">Instalar app</span>
+    </Button>
+  );
 }

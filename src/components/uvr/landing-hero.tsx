@@ -121,21 +121,7 @@ function SplitWords({ text, baseDelay = 0 }: { text: string; baseDelay?: number 
   );
 }
 
-/** Ativa .is-visible nos elementos .reveal ao entrarem na viewport. */
-function useReveal() {
-  useEffect(() => {
-    const els = Array.from(document.querySelectorAll('.reveal'));
-    const io = new IntersectionObserver(
-      (entries) => entries.forEach((en) => en.isIntersecting && en.target.classList.add('is-visible')),
-      { threshold: 0.15 },
-    );
-    els.forEach((el) => io.observe(el));
-    return () => io.disconnect();
-  }, []);
-}
-
 export function LandingHero() {
-  useReveal();
   const bgRef = useRef<HTMLDivElement>(null);
   const mockRef = useRef<HTMLDivElement>(null);
 

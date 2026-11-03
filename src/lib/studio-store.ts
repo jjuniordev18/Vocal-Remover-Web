@@ -14,6 +14,14 @@ import { loadLyricsFromLocal, saveLyricsToLocal } from '@/lib/lyrics';
 import type { WhisperModelKey } from '@/lib/whisper';
 import { transcribeStereo, WHISPER_MODELS } from '@/lib/whisper';
 import { toast } from '@/hooks/use-toast';
+import {
+  listProjects,
+  putProject,
+  deleteProject,
+  clearAllProjects,
+  storedToStereo,
+  type PersistedProject,
+} from '@/lib/project-db';
 
 export interface LogEntry {
   t: string;
@@ -65,7 +73,9 @@ interface StudioState {
   /** Grava o resultado das ferramentas (tom/velocidade) como variante "custom". */
   setCustomVariant: (fileId: string, data: StereoData, label: string) => void;
 
-  /** Documento de letra por arquivo (legendas karaokê). */
+/**
+ * Documento de letra por arquivo (legendas karaokê).
+ */
   lyrics: Record<string, LyricDoc>;
   setLyricsDoc: (fileId: string, doc: LyricDoc | null) => void;
 
@@ -82,10 +92,18 @@ interface StudioState {
     opts?: { model?: WhisperModelKey; language?: string; maxDurationSec?: number; device?: 'webgpu' | 'wasm' }
   ) => Promise<boolean>;
   cancelTranscription: () => void;
+
+  /** Restaura os projetos salvos no IndexedDB (chamado 1× no mount). */
+  restoreProjects: () => Promise<void>;
+  /** Apaga TODO o cache de projetos do armazenamento local. */
+  clearProjectCache: () => Promise<void>;
 }
 
 // Flags de controle da fila (fora do estado p/ não causar re-render)
 const ctrl = { pause: false, cancel: false };
+// Blobs originais (File do upload / WAV da demo) para o cache IndexedDB —
+// fora do estado: nunca disparam render.
+const originalBlobs = new Map<string, Blob>();
 // Cancelamento da transcrição de letra
 let transcribeCancel = false;
 
@@ -178,6 +196,21 @@ function maybeAutoStart(): void {
   void st.startProcessing();
 }
 
+/**
+ * Persiste o projeto no IndexedDB (fire-and-forget) — é isso que faz a fila
+ * sobreviver ao refresh. Falhas de cota/IO viram aviso no log, nunca erro fatal.
+ */
+function persistProjectSafe(fileId: string): void {
+  const st = useStudio.getState();
+  if (!st.settings.persistProjects) return;
+  const item = st.files.find((f) => f.id === fileId);
+  if (!item || item.original.left.length === 0) return;
+  putProject(item, originalBlobs.get(fileId) ?? null).catch((e) => {
+    const msg = e instanceof Error ? e.message : String(e);
+    st.addLog(`Não foi possível salvar "${item.name}" no cache local: ${msg}`, 'warn');
+  });
+}
+
 export const useStudio = create<StudioState>()(
   persist(
     (set, get) => ({
@@ -246,6 +279,10 @@ export const useStudio = create<StudioState>()(
           ),
         }));
         get().addLog(`"${f.name}" carregado — ${dur.toFixed(1)} s, ${f.name.split('.').pop()?.toUpperCase()}`, 'ok');
+        // Guarda o original e já persiste o projeto (sobrevive ao refresh mesmo
+        // que o usuário feche antes de processar).
+        originalBlobs.set(id, f);
+        persistProjectSafe(id);
         // Letra salva anteriormente para este arquivo? Restaura automaticamente.
         const savedDoc = loadLyricsFromLocal(f.name);
         if (savedDoc) {
@@ -301,22 +338,36 @@ export const useStudio = create<StudioState>()(
     };
     set((s) => ({ files: [...s.files, item], selectedFileId: id }));
     get().addLog('Tom de demonstração gerado (voz central + backing lateral + baixo + percussão).', 'ok');
+    try {
+      originalBlobs.set(id, buffersToWavFile(left, right, 44100, 'tom-de-demonstracao.wav'));
+      persistProjectSafe(id);
+    } catch {
+      /* demo sem blob — o fallback PCM do project-db cobre a restauração */
+    }
     maybeAutoStart();
   },
 
-  removeFile: (id) =>
+  removeFile: (id) => {
+    originalBlobs.delete(id);
+    void deleteProject(id).catch(() => undefined);
     set((s) => {
       const files = s.files.filter((f) => f.id !== id);
       const lyrics = { ...s.lyrics };
       delete lyrics[id];
       return { files, lyrics, selectedFileId: s.selectedFileId === id ? (files[0]?.id ?? null) : s.selectedFileId };
-    }),
+    });
+  },
 
-  clearFinished: () =>
+  clearFinished: () => {
+    for (const r of get().files.filter((f) => f.status === 'concluido')) {
+      originalBlobs.delete(r.id);
+      void deleteProject(r.id).catch(() => undefined);
+    }
     set((s) => {
       const files = s.files.filter((f) => f.status !== 'concluido');
       return { files, selectedFileId: files.some((f) => f.id === s.selectedFileId) ? s.selectedFileId : (files[0]?.id ?? null) };
-    }),
+    });
+  },
 
   setOutDirName: (name) => set({ outDirName: name }),
 
@@ -450,6 +501,80 @@ export const useStudio = create<StudioState>()(
       transcribeCancel = true;
       get().addLog('Cancelamento da transcrição solicitado…', 'warn');
     }
+  },
+
+  restoreProjects: async () => {
+    if (get().files.length) return; // sessão já ativa (ex.: HMR) — não duplica
+    const saved = await listProjects();
+    if (!saved.length || !get().settings.persistProjects) return;
+
+    const restored: FileItem[] = [];
+    let failed = 0;
+    for (const rec of saved) {
+      try {
+        let original: StereoData | null = null;
+        const pcmOriginal = rec.variants.__original;
+        if (pcmOriginal) {
+          original = storedToStereo(pcmOriginal, rec.sampleRate);
+        } else if (rec.blob) {
+          const buf = await rec.blob.arrayBuffer();
+          const decoded = await decodeToStereo44k(buf, rec.name);
+          const n = rec.originalSamples > 0 ? Math.min(rec.originalSamples, decoded.left.length) : decoded.left.length;
+          original = {
+            left: decoded.left.slice(0, n),
+            right: decoded.right.slice(0, n),
+            sampleRate: decoded.sampleRate,
+          };
+        }
+        if (!original || original.left.length === 0) throw new Error('áudio original ausente');
+
+        const variants: Partial<Record<VariantKey, StereoData>> = {};
+        for (const key of Object.keys(rec.variants) as Array<keyof PersistedProject['variants']>) {
+          if (key === '__original') continue;
+          const v = rec.variants[key];
+          if (v) variants[key as VariantKey] = storedToStereo(v, rec.sampleRate);
+        }
+
+        restored.push({
+          id: rec.id,
+          name: rec.name,
+          sizeBytes: rec.sizeBytes,
+          durationSec: rec.durationSec,
+          status: rec.status === 'concluido' ? 'concluido' : 'fila',
+          progress: rec.status === 'concluido' ? 1 : 0,
+          etaSec: null,
+          statusText: rec.status === 'concluido' ? 'Restaurado do cache' : 'Na fila',
+          original,
+          variants,
+          available: rec.available?.length ? rec.available : ['original'],
+          engineUsed: rec.engineUsed,
+          karaokeCachedAt: rec.karaokeCachedAt,
+          vocalResidualPct: rec.vocalResidualPct,
+        });
+      } catch {
+        failed++;
+        void deleteProject(rec.id).catch(() => undefined);
+      }
+    }
+
+    if (!restored.length) {
+      if (failed) get().addLog(`${failed} projeto(s) do cache local estavam ilegíveis e foram descartados.`, 'warn');
+      return;
+    }
+    set((s) => ({
+      files: [...restored, ...s.files],
+      selectedFileId:
+        s.selectedFileId ?? (restored.find((f) => f.status === 'concluido') ?? restored[0]).id,
+    }));
+    get().addLog(
+      `${restored.length} projeto(s) restaurado(s) do armazenamento local — stems prontos para tocar e baixar.${failed ? ` ${failed} ilegível(is) descartado(s).` : ''}`,
+      'ok'
+    );
+  },
+
+  clearProjectCache: async () => {
+    await clearAllProjects();
+    get().addLog('Cache de projetos apagado do armazenamento local.', 'warn');
   },
 
   transcribeLyrics: async (fileId, opts) => {
@@ -661,6 +786,16 @@ export const useStudio = create<StudioState>()(
       // Persiste apenas as preferências (nunca o áudio — buffers são voláteis).
       name: 'vrw-settings-v1',
       partialize: (s) => ({ settings: s.settings }) as unknown as StudioState,
+      // Merge profundo dos ajustes: campos novos (volume, persistProjects…)
+      // ganham o default mesmo com settings antigos já salvos no navegador.
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as Partial<StudioState>;
+        return {
+          ...current,
+          ...p,
+          settings: { ...DEFAULT_SETTINGS, ...current.settings, ...(p.settings ?? {}) },
+        } as StudioState;
+      },
       skipHydration: true, // rehidratado manualmente após o mount (evita mismatch SSR)
     }
   )
@@ -886,6 +1021,9 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
     `"${file.name}" concluído (${settings.engine === 'ia' ? 'IA · Demucs' : 'DSP'}${settings.ensemble ? ' + ensemble' : ''}) — ${finalAvail.length} variantes.`,
     'ok'
   );
+
+  // Projeto salvo no IndexedDB — é isso que faz a fila sobreviver ao refresh.
+  persistProjectSafe(fileId);
 }
 
 /**

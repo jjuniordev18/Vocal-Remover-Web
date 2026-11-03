@@ -9,6 +9,7 @@ import { fmtBytes, fmtTime } from '@/lib/types';
 import { parseProject } from '@/lib/project';
 import { saveLyricsToLocal } from '@/lib/lyrics';
 import { toast } from '@/hooks/use-toast';
+import { Hint } from './hint';
 import {
   Music, Trash2, CheckCircle2, AlertCircle, Loader2, PauseCircle, Clock,
   GripVertical, FolderInput, Play, Wand2,
@@ -109,38 +110,48 @@ export function FileQueue() {
   };
 
   return (
-    <div className="rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)]">
+    <div className="reveal rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)]">
       <div className="flex min-h-10 flex-wrap items-center justify-between gap-1.5 border-b border-[var(--line-strong)] px-4 py-2">
         <h3 className="text-[11px] font-bold uppercase tracking-widest text-[var(--text-4)]">
           Fila de arquivos ({files.length})
         </h3>
         <div className="flex items-center gap-1">
           {selectedIds.length > 0 && (
-            <Button
-              size="sm"
-              className="h-7 bg-[var(--accent)] px-2 text-[11px] font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
-              onClick={processSelected}
-            >
-              <Play className="size-3 fill-current" /> Processar selecionados ({selectedIds.length})
-            </Button>
+            <Hint label={`Processa apenas os ${selectedIds.length} arquivo(s) marcados, na ordem da fila`}>
+              <Button
+                size="sm"
+                className="h-7 bg-[var(--accent)] px-2 text-[11px] font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                onClick={processSelected}
+              >
+                <Play className="size-3 fill-current" /> Processar selecionados ({selectedIds.length})
+              </Button>
+            </Hint>
           )}
           {selectedIds.length > 0 && (
-            <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-[var(--text-4)] hover:text-[var(--text-2)]" onClick={() => setChecked(new Set())}>
-              Limpar seleção
-            </Button>
+            <Hint label="Desmarca todos os arquivos selecionados">
+              <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-[var(--text-4)] hover:text-[var(--text-2)]" onClick={() => setChecked(new Set())}>
+                Limpar seleção
+              </Button>
+            </Hint>
           )}
           {files.length > 1 && selectedIds.length === 0 && (
-            <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-[var(--text-4)] hover:text-[var(--text-2)]" onClick={() => setChecked(new Set(files.map((f) => f.id)))}>
-              <Wand2 className="size-3" /> Selecionar
-            </Button>
+            <Hint label="Marca todos os arquivos da fila para processar em lote">
+              <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-[var(--text-4)] hover:text-[var(--text-2)]" onClick={() => setChecked(new Set(files.map((f) => f.id)))}>
+                <Wand2 className="size-3" /> Selecionar
+              </Button>
+            </Hint>
           )}
-          <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-[var(--text-4)] hover:text-[var(--text-2)]" onClick={() => importRef.current?.click()} title="Importar projeto (.json) — ajustes + letra">
-            <FolderInput className="size-3.5" /> Importar projeto
-          </Button>
-          {hasFinished && (
-            <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-[var(--text-4)] hover:text-[var(--text-2)]" onClick={clearFinished}>
-              <Trash2 className="size-3.5" /> Limpar concluídos
+          <Hint label="Importa um projeto (.json) exportado antes — reaplica ajustes e anexa a letra ao arquivo de mesmo nome">
+            <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-[var(--text-4)] hover:text-[var(--text-2)]" onClick={() => importRef.current?.click()}>
+              <FolderInput className="size-3.5" /> Importar projeto
             </Button>
+          </Hint>
+          {hasFinished && (
+            <Hint label="Remove da fila os arquivos já separados (o cache local também é apagado)">
+              <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-[var(--text-4)] hover:text-[var(--text-2)]" onClick={clearFinished}>
+                <Trash2 className="size-3.5" /> Limpar concluídos
+              </Button>
+            </Hint>
           )}
         </div>
       </div>
@@ -231,15 +242,17 @@ export function FileQueue() {
                     </div>
                   )}
                 </div>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="size-7 shrink-0 text-[var(--text-5)] hover:bg-[var(--bg-hover2)] hover:text-[var(--danger)]"
-                  onClick={(e) => { e.stopPropagation(); removeFile(f.id); }}
-                  aria-label={`Remover ${f.name}`}
-                >
-                  <Trash2 className="size-3.5" />
-                </Button>
+                <Hint label={`Remove "${f.name}" da fila e apaga o cache local dele`}>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-7 shrink-0 text-[var(--text-5)] hover:bg-[var(--bg-hover2)] hover:text-[var(--danger)]"
+                    onClick={(e) => { e.stopPropagation(); removeFile(f.id); }}
+                    aria-label={`Remover ${f.name}`}
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                </Hint>
               </li>
             ))}
           </ul>

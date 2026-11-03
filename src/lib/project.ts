@@ -5,7 +5,7 @@
 
 'use client';
 
-import type { Settings } from './types';
+import type { Settings, FileItem } from './types';
 import type { LyricDoc } from './lyrics';
 
 export interface ProjectFile {
