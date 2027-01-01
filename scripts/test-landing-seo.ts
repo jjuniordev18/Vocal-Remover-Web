@@ -27,7 +27,8 @@ check("landing promete grátis/sem upload", /karaokê grátis/.test(landing) && 
 check("landing tem CTA para /app", landing.includes('href="/app"'));
 check("landing tem JSON-LD WebApplication+FAQ", landing.includes("WebApplication") && landing.includes("FAQPage"));
 check("landing tem canonical", landing.includes('canonical: "/"'));
-check("landing imagem com alt", /alt="[^"]+"/.test(landing));
+check("landing imagem integrada como fundo (sem bloco solto)", landing.includes("backgroundImage") && landing.includes("/bg-hero.jpg") && !landing.includes("max-w-4xl overflow-hidden rounded-2xl border"));
+check("landing hero full-bleed com véu grafite", landing.includes("relative isolate overflow-hidden") && landing.includes("linear-gradient(180deg, rgba(38,34,31")); 
 check("landing sem código AdSense", !/adsbygoogle|pagead|ca-pub-/.test(landing));
 
 const shell = read("src/components/site/site-shell.tsx");
@@ -41,6 +42,7 @@ check("privacidade não promete analytics/anúncio ativo", privacidade.includes(
 const studio = read("src/app/app/page.tsx");
 check("estúdio sem hero de marketing", !studio.includes("LandingHero"));
 check("estúdio linka institucionais", studio.includes('href="/privacidade"') && studio.includes('href="/contato"'));
+check("estúdio tem voltar para a página inicial no topo", studio.includes('aria-label="Voltar para a página inicial"') && studio.includes('href="/"'));
 
 const manifest = JSON.parse(read("public/manifest.json"));
 check("PWA abre no estúdio", manifest.start_url === "/app");

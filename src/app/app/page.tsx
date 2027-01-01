@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
-import { AudioLines, Download, GraduationCap, Info, UploadCloud, ShieldCheck, Cpu, Mic2, ArrowLeftRight, SlidersHorizontal } from 'lucide-react';
+import { AudioLines, ArrowLeft, Download, GraduationCap, Info, UploadCloud, ShieldCheck, Cpu, Mic2, ArrowLeftRight, SlidersHorizontal } from 'lucide-react';
 import { PwaRegister, PwaInstallButton } from '@/components/uvr/pwa-register';
 import { Hint } from '@/components/uvr/hint';
 import { useReveal } from '@/hooks/use-reveal';
@@ -152,11 +152,23 @@ export default function Home() {
       {/* HEADER */}
       <header className="sticky top-0 z-40 border-b border-[var(--line)] bg-[var(--bg-base)]/85 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:gap-3">
-          <AudioLines className="size-6 shrink-0 text-[var(--accent)]" />
-          <div className="flex min-w-0 items-baseline gap-2">
-            <span className="truncate text-[13px] font-black uppercase tracking-wide text-[var(--text-1)] sm:text-[15px]">Vocal Remover Web</span>
-            <span className="hidden shrink-0 rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--text-4)] sm:inline-block">{APP_BUILD}</span>
-          </div>
+          <Hint label="Voltar para a página inicial">
+            <Link
+              href="/"
+              aria-label="Voltar para a página inicial"
+              className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-[var(--line-accent)] px-2 text-[12px] font-semibold text-[var(--text-2)] transition hover:bg-[var(--bg-surface)] hover:text-[var(--text-1)] sm:px-3"
+            >
+              <ArrowLeft className="size-4" aria-hidden />
+              <span className="hidden md:inline">Página inicial</span>
+            </Link>
+          </Hint>
+          <Link href="/" aria-label="Vocal Remover Web — página inicial" className="flex min-w-0 items-center gap-2">
+            <AudioLines className="size-6 shrink-0 text-[var(--accent)]" aria-hidden />
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span className="truncate text-[13px] font-black uppercase tracking-wide text-[var(--text-1)] sm:text-[15px]">Vocal Remover Web</span>
+              <span className="hidden shrink-0 rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--text-4)] sm:inline-block">{APP_BUILD}</span>
+            </span>
+          </Link>
           <div className="flex-1" />
           <Hint label="Passo a passo completo: carregar, separar, ouvir e baixar">
             <Button

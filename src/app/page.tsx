@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Image from "next/image";
 import Link from "next/link";
 import {
   ShieldCheck, Mic2, SlidersHorizontal, FileAudio, Gauge, MonitorSmartphone,
@@ -123,8 +122,28 @@ export default function LandingPage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
 
-      {/* HERO */}
-      <section className="mx-auto max-w-6xl px-4 pb-14 pt-14 sm:pt-20">
+      {/* HERO — imagem integrada como fundo da seção inteira (full-bleed),
+          com grade de cor para a paleta grafite/laranja e véu escuro para
+          legibilidade; a base funde no grafite da página, sem bloco solto. */}
+      <section className="relative isolate overflow-hidden">
+        <div aria-hidden className="absolute inset-0 -z-10">
+          <div
+            className="absolute inset-0 bg-cover bg-center"
+            style={{
+              backgroundImage: "url(/bg-hero.jpg)",
+              // verde-água original -> laranja queimado da identidade
+              filter: "hue-rotate(-150deg) saturate(1.35) brightness(0.6)",
+            }}
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                "radial-gradient(60% 50% at 50% 38%, rgba(232,116,42,0.18), transparent 70%), linear-gradient(180deg, rgba(38,34,31,0.78) 0%, rgba(38,34,31,0.58) 45%, rgba(38,34,31,0.92) 82%, #26221F 100%)",
+            }}
+          />
+        </div>
+        <div className="mx-auto max-w-6xl px-4 pb-24 pt-16 sm:pb-32 sm:pt-24">
         <div className="mx-auto max-w-3xl text-center">
           <p
             className="mb-4 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold uppercase tracking-widest"
@@ -160,15 +179,6 @@ export default function LandingPage() {
             MP3 · WAV · FLAC · OGG · M4A · MP4 — até 100 MB e 15 min por arquivo.
           </p>
         </div>
-        <div className="mx-auto mt-12 max-w-4xl overflow-hidden rounded-2xl border" style={{ borderColor: "#3A332E" }}>
-          <Image
-            src="/bg-hero.jpg"
-            alt="Ilustração do Vocal Remover Web, estúdio de separação de voz e karaokê no navegador"
-            width={1344}
-            height={768}
-            priority
-            className="h-auto w-full"
-          />
         </div>
       </section>
 
@@ -238,8 +248,25 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* CTA FINAL — âncora compatível com links antigos /#app */}
-      <section id="app" className="mx-auto max-w-6xl scroll-mt-20 px-4 pb-16 pt-4 text-center">
+      {/* CTA FINAL — âncora compatível com links antigos /#app; mesma imagem
+          integrada como fundo da faixa inteira, fundindo no grafite. */}
+      <section id="app" className="relative isolate scroll-mt-20 overflow-hidden px-4 pb-20 pt-16 text-center">
+        <div aria-hidden className="absolute inset-0 -z-10">
+          <div
+            className="absolute inset-0 bg-cover bg-center"
+            style={{
+              backgroundImage: "url(/bg-hero.jpg)",
+              filter: "hue-rotate(-150deg) saturate(1.35) brightness(0.55)",
+            }}
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                "linear-gradient(180deg, #26221F 0%, rgba(38,34,31,0.62) 35%, rgba(38,34,31,0.78) 100%)",
+            }}
+          />
+        </div>
         <h2 className="text-2xl font-black sm:text-3xl">Pronto para cantar no seu tom?</h2>
         <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed" style={{ color: BRAND.muted }}>
           Abra o estúdio, solte uma música que você tem direito de usar e separe em minutos — sem conta e sem upload.
