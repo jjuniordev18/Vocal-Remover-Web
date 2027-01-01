@@ -1,16 +1,20 @@
 {
   "name": "Vocal Remover Web — Separe vozes e instrumental no navegador",
   "short_name": "Vocal Remover",
-  "description": "Separação de vozes e instrumental 100% no navegador: IA local (HTDemucs/ONNX) ou DSP, karaokê com transcrição de letras, sem upload e sem cadastro.",
+  "description": "Remova a voz da música e cante karaokê grátis e ilimitado, 100% no navegador: sem upload e sem cadastro.",
   "id": "/",
-  "start_url": "/",
+  "start_url": "/app",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#171821",
-  "theme_color": "#171821",
+  "background_color": "#26221F",
+  "theme_color": "#26221F",
   "lang": "pt-BR",
-  "categories": ["music", "audio", "utilities"],
+  "categories": [
+    "music",
+    "audio",
+    "utilities"
+  ],
   "icons": [
     {
       "src": "/icons/icon-192.png",
@@ -29,6 +33,19 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Abrir o estúdio",
+      "short_name": "Estúdio",
+      "url": "/app",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     }
   ]
 }

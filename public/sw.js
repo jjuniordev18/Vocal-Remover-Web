@@ -4,10 +4,10 @@
  *  - network-first para navegações e demais pedidos, com fallback ao cache (offline)
  *  - nunca intercepta HMR/webpack-hmr nem /api
  */
-const VERSION = 'vrw-v1.0.0';
+const VERSION = 'vrw-v1.1.0';
 const STATIC_CACHE = `${VERSION}-static`;
 const PAGE_CACHE = `${VERSION}-pages`;
-const PRECACHE = ['/', '/bg-hero.jpg', '/manifest.json', '/icons/icon-192.png', '/icons/icon-512.png'];
+const PRECACHE = ['/', '/app', '/sobre', '/privacidade', '/contato', '/bg-hero.jpg', '/manifest.json', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

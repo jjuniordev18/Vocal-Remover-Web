@@ -19,6 +19,18 @@ npm run dev
 
 Abre em http://localhost:3002 (porta deste projeto).
 
+## Rotas
+
+- `/` — landing em português (SEO, FAQ e entrada para o estúdio)
+- `/app` — estúdio de separação/karaokê (PWA abre aqui; `/studio` redireciona para cá)
+- `/sobre`, `/privacidade`, `/contato` — páginas institucionais
+- `/sitemap.xml` e `/robots.txt` — SEO técnico
+
+A URL canônica planejada é `https://karaoke.juniorgomesdev.com.br`
+(sobrescrevível com `NEXT_PUBLIC_SITE_URL`); DNS/deploy só com aprovação do autor.
+Espaços de anúncio na landing são apenas estruturais — nenhum código de
+anúncio ativo.
+
 ## Licença e créditos
 
 Código sob licença MIT — ver [LICENSE](LICENSE). Componentes de terceiros

@@ -59,6 +59,9 @@ const nextConfig: NextConfig = {
     ignoreBuildErrors: true,
   },
   reactStrictMode: false,
+  async redirects() {
+    return [{ source: "/studio", destination: "/app", permanent: true }];
+  },
   async headers() {
     return [
       {

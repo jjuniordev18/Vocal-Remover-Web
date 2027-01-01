@@ -1,302 +1,257 @@
-'use client';
-
-import { useEffect, useRef, useState } from 'react';
-import { useStudio, APP_BUILD } from '@/lib/studio-store';
-import { installErrorTrap } from '@/lib/error-trap';
-import { LandingHero } from '@/components/uvr/landing-hero';
-import { ControlPanel, ProcessPanel } from '@/components/uvr/control-panel';
-import { FileQueue } from '@/components/uvr/file-queue';
-import { PlayerPanel, LogView } from '@/components/uvr/player-panel';
-import { DownloadsModal } from '@/components/uvr/downloads-modal';
-import { TutorialModal } from '@/components/uvr/tutorial-modal';
-import { ThemeToggle } from '@/components/uvr/theme-toggle';
-import { Button } from '@/components/ui/button';
+import type { Metadata } from "next";
+import Image from "next/image";
+import Link from "next/link";
 import {
-  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
-} from '@/components/ui/dialog';
-import { AudioLines, Download, GraduationCap, Info, UploadCloud, ShieldCheck, Cpu, Mic2, ArrowLeftRight, SlidersHorizontal } from 'lucide-react';
-import { PwaRegister, PwaInstallButton } from '@/components/uvr/pwa-register';
-import { Hint } from '@/components/uvr/hint';
-import { useReveal } from '@/hooks/use-reveal';
+  ShieldCheck, Mic2, SlidersHorizontal, FileAudio, Gauge, MonitorSmartphone,
+} from "lucide-react";
+import { AdSlot, SiteShell } from "@/components/site/site-shell";
+import { BRAND, SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
 
-/** Barra de progresso de leitura no rodapé do header (estilo ScrollTrigger). */
-function ScrollProgress() {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    let raf = 0;
-    const update = () => {
-      raf = 0;
-      const el = ref.current;
-      if (!el) return;
-      const max = document.documentElement.scrollHeight - window.innerHeight;
-      const p = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
-      el.style.transform = `scaleX(${p.toFixed(4)})`;
-    };
-    const onScroll = () => {
-      if (!raf) raf = requestAnimationFrame(update);
-    };
-    update();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll);
-    return () => {
-      window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onScroll);
-      if (raf) cancelAnimationFrame(raf);
-    };
-  }, []);
+export const metadata: Metadata = {
+  title: "Remover voz da música e karaokê grátis, sem upload",
+  description: SITE_DESCRIPTION,
+  alternates: { canonical: "/" },
+  openGraph: {
+    title: "Remover voz da música e karaokê grátis, sem upload",
+    description: SITE_DESCRIPTION,
+    url: "/",
+    siteName: SITE_NAME,
+    locale: "pt_BR",
+    type: "website",
+    images: [{ url: "/bg-hero.jpg", width: 1344, height: 768, alt: "Vocal Remover Web — estúdio de karaokê no navegador" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Remover voz da música e karaokê grátis, sem upload",
+    description: SITE_DESCRIPTION,
+    images: ["/bg-hero.jpg"],
+  },
+};
+
+const FAQ = [
+  {
+    q: "É grátis de verdade? Tem limite de músicas ou minutos?",
+    a: "Sim. Não há conta, paywall nem limite artificial de minutos ou downloads no núcleo da ferramenta: a separação roda no seu navegador, então o custo de servidor é zero — e é isso que permite manter grátis e ilimitado.",
+  },
+  {
+    q: "Minha música é enviada para algum servidor?",
+    a: "Não. Decodificação, separação com IA, transcrição de letra e exportação acontecem no seu dispositivo. O que o navegador baixa de fora é só o modelo de IA e o motor de execução, que ficam em cache para os próximos usos. Detalhes na página de Privacidade.",
+  },
+  {
+    q: "Quais arquivos posso usar?",
+    a: "Áudio em MP3, WAV, FLAC, OGG e M4A, e vídeo MP4/MOV (o app extrai só a faixa de áudio, também no navegador). Limites de proteção do aparelho: até 100 MB e 15 minutos por arquivo, 10 arquivos por vez.",
+  },
+  {
+    q: "Preciso instalar alguma coisa?",
+    a: "Não. Funciona direto no navegador. Na primeira separação com IA, o modelo (cerca de 164 MB) é baixado uma vez e fica em cache; o motor rápido DSP dispensa esse download. Também dá para instalar como aplicativo (PWA) se o navegador oferecer.",
+  },
+  {
+    q: "Funciona no celular ou em computador com placa de vídeo integrada?",
+    a: "Funciona, com expectativa honesta: a separação com IA é pesada e pode levar minutos em aparelhos modestos. O Modo leve reduz blocos e passes extras para manter a página responsiva, e o tempo restante aparece na tela desde o início.",
+  },
+  {
+    q: "Posso mudar o tom da música para cantar mais confortável?",
+    a: "Sim. No player você ajusta o tom de −6 a +6 semitons e o andamento de 0,75× a 1,25×, ouve sem perder a sincronia entre as faixas e exporta já ajustado.",
+  },
+] as const;
+
+const FEATURES = [
+  {
+    id: "remover-voz",
+    icon: Mic2,
+    title: "Remover a voz e separar os stems",
+    text: "IA local (HTDemucs) separa voz, instrumental, bateria e baixo; o motor DSP entrega uma prévia instantânea sem baixar modelo. Baixe em WAV, MP3 ou ZIP com todas as faixas.",
+  },
+  {
+    id: "karaoke-gratis",
+    icon: ShieldCheck,
+    title: "Karaokê grátis, sem cadastro",
+    text: "A variante karaokê mantém uma guia vocal regulável para você não se perder. Sem conta, sem fila de servidor e sem limite de downloads.",
+  },
+  {
+    id: "mudar-tom",
+    icon: SlidersHorizontal,
+    title: "Mudar o tom e o andamento",
+    text: "Tom de −6 a +6 semitons e tempo de 0,75× a 1,25× no player e na exportação, com mixer e comparação A/B no mesmo ponto da música.",
+  },
+  {
+    id: "letra-sincronizada",
+    icon: FileAudio,
+    title: "Letra transcrita no aparelho",
+    text: "A transcrição com Whisper roda localmente e acompanha a música. Como toda transcrição automática, pode errar nomes e trechos sobrepostos — confira antes de usar em público.",
+  },
+] as const;
+
+const jsonLd = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": `${SITE_URL}/#website`,
+      url: `${SITE_URL}/`,
+      name: SITE_NAME,
+      inLanguage: "pt-BR",
+    },
+    {
+      "@type": "WebApplication",
+      "@id": `${SITE_URL}/#app`,
+      url: `${SITE_URL}/app`,
+      name: SITE_NAME,
+      applicationCategory: "MultimediaApplication",
+      operatingSystem: "Navegador web",
+      inLanguage: "pt-BR",
+      description: SITE_DESCRIPTION,
+      offers: { "@type": "Offer", price: "0", priceCurrency: "BRL" },
+    },
+    {
+      "@type": "FAQPage",
+      "@id": `${SITE_URL}/#faq`,
+      mainEntity: FAQ.map((item) => ({
+        "@type": "Question",
+        name: item.q,
+        acceptedAnswer: { "@type": "Answer", text: item.a },
+      })),
+    },
+  ],
+};
+
+export default function LandingPage() {
   return (
-    <div aria-hidden className="absolute inset-x-0 bottom-0 h-[2px] overflow-hidden">
-      <div
-        ref={ref}
-        className="h-full w-full origin-left bg-gradient-to-r from-[var(--accent)] via-[#2dd4bf] to-[var(--accent)]"
-        style={{ transform: 'scaleX(0)' }}
+    <SiteShell>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
-    </div>
-  );
-}
 
-/** Faixa de dicas sob o player: atalhos e recursos reais do estúdio. */
-function StudioTips() {
-  const tips = [
-    {
-      icon: ArrowLeftRight,
-      title: 'A/B com 1 tecla',
-      text: 'Com uma faixa selecionada, pressione B para alternar entre ela e o Original no mesmo ponto da música.',
-    },
-    {
-      icon: SlidersHorizontal,
-      title: 'Mixer ao vivo',
-      text: 'No modo Mixer, mute/solo e volume por stem — vozes, instrumental, bateria e baixo — em tempo real.',
-    },
-    {
-      icon: ShieldCheck,
-      title: 'Privacidade por construção',
-      text: 'Decodificação, IA e exportação acontecem no seu dispositivo. Nenhum áudio é enviado a servidores.',
-    },
-  ];
-  return (
-    <section aria-label="Dicas do estúdio" className="grid gap-3 sm:grid-cols-3">
-      {tips.map((t) => (
-        <div
-          key={t.title}
-          className="rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)] p-3 transition-colors hover:border-[var(--line-accent)]"
-        >
-          <div className="flex items-center gap-1.5">
-            <t.icon className="size-4 shrink-0 text-[var(--accent)]" />
-            <span className="text-[12px] font-bold text-[var(--text-1)]">{t.title}</span>
-          </div>
-          <p className="mt-1 text-[11.5px] leading-snug text-[var(--text-4)]">{t.text}</p>
-        </div>
-      ))}
-    </section>
-  );
-}
-
-export default function Home() {
-  const addFiles = useStudio((s) => s.addFiles);
-  const addLog = useStudio((s) => s.addLog);
-  const [dragOver, setDragOver] = useState(false);
-  const [aboutOpen, setAboutOpen] = useState(false);
-  const [tutorialOpen, setTutorialOpen] = useState(false);
-  const [downloadsOpen, setDownloadsOpen] = useState(false);
-  // Preset ativo compartilhado: mudar formato/ensemble (junto da fila)
-  // também devolve o seletor de presets a “Personalizado”.
-  const [presetId, setPresetId] = useState('custom');
-  const dragCount = useRef(0);
-  useReveal();
-
-  // Rede de segurança: qualquer erro não tratado aparece no painel de registro
-  // (nada falha mais em silêncio — sem isso a fila simplesmente "não anda").
-  useEffect(() => {
-    installErrorTrap(addLog);
-    // Restaura as preferências salvas (ajustes do estúdio) e, em seguida,
-    // os PROJETOS salvos no IndexedDB — a fila sobrevive ao refresh.
-    void Promise.resolve(useStudio.persist.rehydrate())
-      .then(() => useStudio.getState().restoreProjects())
-      .catch(() => undefined);
-  }, [addLog]);
-
-  // Drag & drop na janela inteira
-  useEffect(() => {
-    const onDragEnter = (e: DragEvent) => {
-      if (!e.dataTransfer?.types.includes('Files')) return;
-      dragCount.current++;
-      setDragOver(true);
-    };
-    const onDragLeave = () => {
-      dragCount.current = Math.max(0, dragCount.current - 1);
-      if (dragCount.current === 0) setDragOver(false);
-    };
-    const onDragOver = (e: DragEvent) => e.preventDefault();
-    const onDrop = (e: DragEvent) => {
-      e.preventDefault();
-      dragCount.current = 0;
-      setDragOver(false);
-      const files = Array.from(e.dataTransfer?.files ?? []);
-      if (files.length) void addFiles(files);
-    };
-    window.addEventListener('dragenter', onDragEnter);
-    window.addEventListener('dragleave', onDragLeave);
-    window.addEventListener('dragover', onDragOver);
-    window.addEventListener('drop', onDrop);
-    return () => {
-      window.removeEventListener('dragenter', onDragEnter);
-      window.removeEventListener('dragleave', onDragLeave);
-      window.removeEventListener('dragover', onDragOver);
-      window.removeEventListener('drop', onDrop);
-    };
-  }, [addFiles]);
-
-  return (
-    <div className="flex min-h-screen flex-col bg-[var(--bg-base)] text-[var(--text-1)]">
-      {/* HEADER */}
-      <header className="sticky top-0 z-40 border-b border-[var(--line)] bg-[var(--bg-base)]/85 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:gap-3">
-          <AudioLines className="size-6 shrink-0 text-[var(--accent)]" />
-          <div className="flex min-w-0 items-baseline gap-2">
-            <span className="truncate text-[13px] font-black uppercase tracking-wide text-[var(--text-1)] sm:text-[15px]">Vocal Remover Web</span>
-            <span className="hidden shrink-0 rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--text-4)] sm:inline-block">{APP_BUILD}</span>
-          </div>
-          <div className="flex-1" />
-          <Hint label="Passo a passo completo: carregar, separar, ouvir e baixar">
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8 shrink-0 border-[var(--accent)]/35 bg-[var(--accent)]/10 text-[12px] font-semibold text-[var(--accent)] transition hover:bg-[var(--accent)]/20 hover:text-[var(--accent-hover)]"
-              onClick={() => setTutorialOpen(true)}
+      {/* HERO */}
+      <section className="mx-auto max-w-6xl px-4 pb-14 pt-14 sm:pt-20">
+        <div className="mx-auto max-w-3xl text-center">
+          <p
+            className="mb-4 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold uppercase tracking-widest"
+            style={{ borderColor: BRAND.orange, color: BRAND.orange }}
+          >
+            <ShieldCheck className="size-3.5" aria-hidden /> 100% no navegador · sem upload · sem cadastro
+          </p>
+          <h1 className="text-4xl font-black leading-tight tracking-tight sm:text-5xl">
+            Remova a voz da música e cante <span style={{ color: BRAND.orange }}>karaokê grátis</span>, sem enviar seu arquivo para ninguém
+          </h1>
+          <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed sm:text-lg" style={{ color: BRAND.muted }}>
+            Separe voz, instrumental, bateria e baixo com IA rodando no seu próprio aparelho,
+            ajuste tom e andamento para a sua voz e baixe o resultado. Grátis e ilimitado —
+            porque nenhum servidor processa a sua música.
+          </p>
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            <Link
+              href="/app"
+              className="rounded-xl px-6 py-3 text-base font-bold text-white"
+              style={{ backgroundColor: BRAND.orange }}
             >
-              <GraduationCap className="size-4" /> <span className="hidden sm:inline">Tutorial</span>
-            </Button>
-          </Hint>
-          <Hint label="Baixe o modelo de IA (HTDemucs) e acompanhe o progresso">
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8 w-8 shrink-0 border-[var(--line-accent)] bg-transparent p-0 text-[var(--text-2)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-1)] sm:w-auto sm:px-3"
-              onClick={() => setDownloadsOpen(true)}
-              aria-label="Central de Downloads"
+              Abrir o estúdio grátis
+            </Link>
+            <Link
+              href="#como-funciona"
+              className="rounded-xl border px-6 py-3 text-base font-semibold"
+              style={{ borderColor: "#4A4038", color: BRAND.cream }}
             >
-              <Download className="size-4" />
-              <span className="hidden text-[12px] sm:inline">Central de Downloads</span>
-            </Button>
-          </Hint>
-          <PwaInstallButton />
-          <ThemeToggle />
-          <Hint label="Sobre o projeto — privacidade, tecnologias e como funciona">
-            <Button size="icon" variant="ghost" className="size-8 shrink-0 text-[var(--text-4)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-1)]" onClick={() => setAboutOpen(true)} aria-label="Sobre o projeto">
-              <Info className="size-4" />
-            </Button>
-          </Hint>
+              Como funciona
+            </Link>
+          </div>
+          <p className="mt-4 text-sm" style={{ color: BRAND.muted }}>
+            MP3 · WAV · FLAC · OGG · M4A · MP4 — até 100 MB e 15 min por arquivo.
+          </p>
         </div>
-        <ScrollProgress />
-      </header>
-
-      <main className="flex-1">
-        <LandingHero />
-
-        {/* APP */}
-        <section id="app" className="relative mx-auto w-full max-w-6xl scroll-mt-16 overflow-x-clip px-4 py-8">
-          {/* aurora decorativa atrás do estúdio (mesma linguagem da landing) */}
-          <div
-            aria-hidden
-            className="aurora right-[-3%] top-[36%] -z-10 size-[300px] bg-[var(--accent)]/10 motion-reduce:animate-none"
-            style={{ animationDuration: '20s' }}
+        <div className="mx-auto mt-12 max-w-4xl overflow-hidden rounded-2xl border" style={{ borderColor: "#3A332E" }}>
+          <Image
+            src="/bg-hero.jpg"
+            alt="Ilustração do Vocal Remover Web, estúdio de separação de voz e karaokê no navegador"
+            width={1344}
+            height={768}
+            priority
+            className="h-auto w-full"
           />
-          <h2 className="mb-4 text-[18px] font-bold text-[var(--text-1)]">
-            Estúdio de separação <span className="text-[var(--accent)]">·</span> <span className="text-[13px] font-normal text-[var(--text-4)]">tudo processado localmente no seu dispositivo</span>
-          </h2>
+        </div>
+      </section>
 
-          <div className="grid gap-4 lg:grid-cols-[360px_1fr]">
-            {/* coluna esquerda: controles */}
-            <div className="min-w-0">
-              <ControlPanel onOpenDownloads={() => setDownloadsOpen(true)} presetId={presetId} setPresetId={setPresetId} />
-            </div>
+      {/* RECURSOS / INTENÇÕES */}
+      <section aria-label="Recursos" className="mx-auto max-w-6xl px-4 pb-6">
+        <h2 className="text-center text-2xl font-black sm:text-3xl">Do arquivo ao karaokê, num lugar só</h2>
+        <div className="mt-8 grid gap-4 sm:grid-cols-2">
+          {FEATURES.map((f) => (
+            <article
+              key={f.id}
+              id={f.id}
+              className="scroll-mt-20 rounded-2xl border p-5"
+              style={{ backgroundColor: BRAND.graphiteSurface, borderColor: "#3A332E" }}
+            >
+              <f.icon className="size-6" style={{ color: BRAND.orange }} aria-hidden />
+              <h3 className="mt-3 text-lg font-bold">{f.title}</h3>
+              <p className="mt-2 text-sm leading-relaxed" style={{ color: BRAND.muted }}>{f.text}</p>
+            </article>
+          ))}
+        </div>
+      </section>
 
-            {/* coluna direita: fila + player */}
-            <div className="min-w-0 space-y-4">
-              <FileQueue />
-              {/* formato/ensemble/processar junto da música — sem rolar até o fim */}
-              <ProcessPanel setPresetId={setPresetId} />
-              <PlayerPanel />
-              <StudioTips />
-            </div>
-          </div>
-        </section>
-      </main>
+      <div className="mx-auto max-w-6xl px-4 py-8">
+        <AdSlot />
+      </div>
 
-      {/* FOOTER */}
-      <footer className="mt-auto border-t border-[var(--line)] bg-[var(--bg-deep)]">
-        <div className="mx-auto max-w-6xl px-4 py-5">
-          <div className="flex flex-col items-center gap-3 sm:flex-row sm:justify-between">
-            <div className="flex items-center gap-2">
-              <AudioLines className="size-4 text-[var(--accent)]" />
-              <span className="text-[12.5px] font-bold text-[var(--text-2)]">Vocal Remover Web</span>
-              <span className="text-[11px] text-[var(--text-5)]">· {APP_BUILD}</span>
-            </div>
-            <nav aria-label="Rodapé" className="flex flex-wrap items-center justify-center gap-4 text-[12px]">
-              <button type="button" className="text-[var(--text-4)] transition-colors hover:text-[var(--accent)]" onClick={() => setTutorialOpen(true)}>
-                Tutorial
-              </button>
-              <button type="button" className="text-[var(--text-4)] transition-colors hover:text-[var(--accent)]" onClick={() => setDownloadsOpen(true)}>
-                Central de Downloads
-              </button>
-              <button type="button" className="text-[var(--text-4)] transition-colors hover:text-[var(--accent)]" onClick={() => setAboutOpen(true)}>
-                Sobre
-              </button>
-            </nav>
-          </div>
-          <p className="mt-3 text-center text-[11.5px] leading-relaxed text-[var(--text-5)]">
-            Separação de vozes com IA local · ONNX Runtime Web + HTDemucs · transcrição de letras com Whisper · nenhum áudio sai do seu dispositivo.
+      {/* COMO FUNCIONA */}
+      <section id="como-funciona" className="mx-auto max-w-6xl scroll-mt-20 px-4 py-10">
+        <h2 className="text-center text-2xl font-black sm:text-3xl">Como funciona</h2>
+        <ol className="mx-auto mt-8 grid max-w-4xl gap-4 sm:grid-cols-3">
+          {[
+            { n: "1", t: "Solte a música", d: "Arraste o áudio ou vídeo para o estúdio. O arquivo fica no seu aparelho — nada sobe para servidor." },
+            { n: "2", t: "Separe no seu aparelho", d: "Escolha IA (qualidade) ou DSP (instantâneo). Em aparelho modesto, ligue o Modo leve e acompanhe o tempo restante." },
+            { n: "3", t: "Cante e baixe", d: "Ajuste tom, andamento e guia vocal, confira a letra e exporte instrumental, karaokê ou stems em WAV/MP3/ZIP." },
+          ].map((step) => (
+            <li key={step.n} className="rounded-2xl border p-5" style={{ backgroundColor: BRAND.graphiteSurface, borderColor: "#3A332E" }}>
+              <span className="text-2xl font-black" style={{ color: BRAND.orange }}>{step.n}</span>
+              <h3 className="mt-2 font-bold">{step.t}</h3>
+              <p className="mt-1 text-sm leading-relaxed" style={{ color: BRAND.muted }}>{step.d}</p>
+            </li>
+          ))}
+        </ol>
+        <div className="mx-auto mt-8 grid max-w-4xl gap-4 sm:grid-cols-2">
+          <p className="flex gap-3 rounded-2xl border p-5 text-sm leading-relaxed" style={{ borderColor: "#3A332E", color: BRAND.muted }}>
+            <Gauge className="size-5 shrink-0" style={{ color: BRAND.orange }} aria-hidden />
+            Expectativa honesta: na primeira vez, o modelo de IA (cerca de 164 MB) é baixado e fica em cache.
+            Em GPU integrada ou celular, a separação pode levar minutos — o app mostra o progresso e o tempo restante.
           </p>
-          <p className="mx-auto mt-1.5 max-w-2xl text-center text-[11px] leading-relaxed text-[var(--text-5)]">
-            O áudio nunca é enviado para servidores. O que o navegador baixa de fora é só o modelo de IA
-            (~164 MB, do Hugging Face), o motor WASM (do jsDelivr) e, se você usar a transcrição de letras,
-            o modelo Whisper — tudo fica em cache no seu navegador para os próximos usos.
+          <p className="flex gap-3 rounded-2xl border p-5 text-sm leading-relaxed" style={{ borderColor: "#3A332E", color: BRAND.muted }}>
+            <MonitorSmartphone className="size-5 shrink-0" style={{ color: BRAND.orange }} aria-hidden />
+            Seus projetos ficam salvos no próprio navegador e sobrevivem ao recarregar a página.
+            Apagar os dados do site no navegador apaga os projetos — exporte o que quiser guardar.
           </p>
         </div>
-      </footer>
+      </section>
 
-      {/* OVERLAY DRAG & DROP */}
-      {dragOver && (
-        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay)]/80 backdrop-blur-sm">
-          <div className="flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[var(--bg-elev)]/90 px-14 py-10">
-            <UploadCloud className="size-12 text-[var(--accent)]" />
-            <p className="text-[16px] font-bold text-[var(--text-1)]">Solte as músicas para adicionar à fila</p>
-            <p className="text-[12px] text-[var(--text-4)]">MP3 · WAV · FLAC · OGG · M4A · MP4</p>
-          </div>
+      {/* FAQ */}
+      <section id="perguntas-frequentes" className="mx-auto max-w-3xl scroll-mt-20 px-4 py-10">
+        <h2 className="text-center text-2xl font-black sm:text-3xl">Perguntas frequentes</h2>
+        <div className="mt-8 space-y-3">
+          {FAQ.map((item) => (
+            <details key={item.q} className="rounded-2xl border p-5" style={{ backgroundColor: BRAND.graphiteSurface, borderColor: "#3A332E" }}>
+              <summary className="cursor-pointer font-bold">{item.q}</summary>
+              <p className="mt-2 text-sm leading-relaxed" style={{ color: BRAND.muted }}>{item.a}</p>
+            </details>
+          ))}
         </div>
-      )}
+      </section>
 
-      <DownloadsModal open={downloadsOpen} onOpenChange={setDownloadsOpen} />
-      <TutorialModal open={tutorialOpen} onOpenChange={setTutorialOpen} />
-      <PwaRegister />
-
-      <Dialog open={aboutOpen} onOpenChange={setAboutOpen}>
-        <DialogContent className="max-w-md border-[var(--line-accent)] bg-[var(--bg-elev)] text-[var(--text-1)]">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-[16px]">
-              <AudioLines className="size-5 text-[var(--accent)]" /> Sobre o Vocal Remover Web
-            </DialogTitle>
-            <DialogDescription className="text-[13px] text-[var(--text-4)]">
-              Estúdio de separação de vozes que roda inteiro no seu navegador.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 text-[13px] leading-relaxed text-[var(--text-2)]">
-            <p>
-              Todo o processamento acontece <strong>no seu dispositivo</strong>: decodificação de áudio, inferência de IA,
-              transcrição de letras e exportação. Nenhum arquivo é enviado para servidores — a privacidade é total, por construção.
-            </p>
-            <ul className="space-y-1.5 text-[12.5px] text-[var(--text-3)]">
-              <li className="flex items-center gap-2"><Cpu className="size-4 shrink-0 text-[var(--accent)]" /> IA local com HTDemucs (ONNX Runtime Web, WebGPU/WASM)</li>
-              <li className="flex items-center gap-2"><Mic2 className="size-4 shrink-0 text-[var(--accent)]" /> Karaokê com transcrição de letras (Whisper local)</li>
-              <li className="flex items-center gap-2"><ShieldCheck className="size-4 shrink-0 text-[var(--accent)]" /> Motor DSP instantâneo, sem download de modelo</li>
-            </ul>
-            <p className="text-[12px] text-[var(--text-4)]">
-              Novo por aqui? Abra o <button type="button" className="text-[var(--accent)] underline decoration-dotted underline-offset-2 hover:text-[var(--accent-hover)]" onClick={() => { setAboutOpen(false); setTutorialOpen(true); }}>Tutorial</button> para um passo a passo completo.
-            </p>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </div>
+      {/* CTA FINAL — âncora compatível com links antigos /#app */}
+      <section id="app" className="mx-auto max-w-6xl scroll-mt-20 px-4 pb-16 pt-4 text-center">
+        <h2 className="text-2xl font-black sm:text-3xl">Pronto para cantar no seu tom?</h2>
+        <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed" style={{ color: BRAND.muted }}>
+          Abra o estúdio, solte uma música que você tem direito de usar e separe em minutos — sem conta e sem upload.
+        </p>
+        <Link
+          href="/app"
+          className="mt-6 inline-block rounded-xl px-6 py-3 text-base font-bold text-white"
+          style={{ backgroundColor: BRAND.orange }}
+        >
+          Entrar no estúdio
+        </Link>
+      </section>
+    </SiteShell>
   );
 }

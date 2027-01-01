@@ -23,7 +23,7 @@ check('preferência salva de motor é respeitada', merged.engine === 'dsp');
 check('preferência salva de autoProcess é respeitada', merged.autoProcess === true);
 
 // Posicionamento: ProcessPanel entre a fila e o player, sem duplicar blocos
-const page = readFileSync(new URL('../src/app/page.tsx', import.meta.url), 'utf8');
+const page = readFileSync(new URL('../src/app/app/page.tsx', import.meta.url), 'utf8');
 const queueAt = page.indexOf('<FileQueue />');
 const processAt = page.indexOf('<ProcessPanel');
 const playerAt = page.indexOf('<PlayerPanel />');

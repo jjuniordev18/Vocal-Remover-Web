@@ -14,11 +14,17 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3002'),
-  title: "Vocal Remover Web — Separe vozes e instrumental no navegador",
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'https://karaoke.juniorgomesdev.com.br'),
+  title: {
+    default: "Vocal Remover Web — Remover voz da música e karaokê grátis, sem upload",
+    template: "%s | Vocal Remover Web",
+  },
   description:
-    "Separação de vozes e instrumental 100% no navegador: IA local (HTDemucs/ONNX) ou DSP, karaokê com transcrição de letras, sem upload e sem cadastro.",
-  keywords: ["vocal remover", "separação de vozes", "instrumental", "karaokê", "demucs", "ONNX", "WebGPU"],
+    "Remova a voz da música, separe instrumental e stems e cante karaokê grátis e ilimitado, 100% no navegador: sem upload, sem cadastro e sem enviar seus arquivos para servidor.",
+  keywords: ["remover voz da música", "karaokê grátis", "separar vocal", "instrumental", "mudar tom da música", "letra sincronizada", "vocal remover"],
+  authors: [{ name: "Josué Gomes", url: "https://juniorgomesdev.com.br" }],
+  creator: "Josué Gomes",
+  robots: { index: true, follow: true },
   applicationName: "Vocal Remover Web",
   manifest: "/manifest.json",
   icons: {
@@ -29,11 +35,18 @@ export const metadata: Metadata = {
     apple: "/icons/apple-touch-icon.png",
   },
   openGraph: {
-    title: "Vocal Remover Web",
-    description: "Separe vozes e instrumental no navegador — 100% local, sem upload.",
+    title: "Vocal Remover Web — Remover voz da música e karaokê grátis, sem upload",
+    description: "Separe voz e instrumental com IA no seu navegador. Grátis, ilimitado, sem upload e sem cadastro.",
     siteName: "Vocal Remover Web",
+    locale: "pt_BR",
     type: "website",
-    images: [{ url: "/bg-hero.jpg", width: 1344, height: 768, alt: "Vocal Remover Web" }],
+    images: [{ url: "/bg-hero.jpg", width: 1344, height: 768, alt: "Vocal Remover Web — estúdio de karaokê no navegador" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Vocal Remover Web — karaokê grátis, sem upload",
+    description: "Separe voz e instrumental com IA no seu navegador. Grátis, ilimitado, sem upload e sem cadastro.",
+    images: ["/bg-hero.jpg"],
   },
   appleWebApp: {
     capable: true,
@@ -43,7 +56,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#171821",
+  themeColor: "#26221F",
   width: "device-width",
   initialScale: 1,
 };
