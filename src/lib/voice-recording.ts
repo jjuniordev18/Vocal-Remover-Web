@@ -241,14 +241,59 @@ export function renderVoiceProcessed(
 }
 
 /**
+ * Alcance da mixagem: 'excerpt' = só o trecho gravado (padrão da UI — quem
+ * canta um refrão quer baixar o refrão); 'full' = música completa com a voz
+ * entrando no trecho cantado.
+ */
+export type VoiceMixRange = 'excerpt' | 'full';
+
+/** Margem de base antes/depois da voz no trecho baixado (declarada na UI). */
+export const VOICE_EXCERPT_MARGIN_SEC = 0.25;
+
+export interface VoiceExcerptWindow {
+  /** Início do trecho na linha do tempo ajustada (tom/tempo), em segundos. */
+  startSec: number;
+  /** Fim do trecho na mesma linha do tempo. */
+  endSec: number;
+  durationSec: number;
+  /** Onde a voz entra nessa linha do tempo (já com a sincronia fina). */
+  voiceStartSec: number;
+}
+
+/**
+ * Janela do trecho gravado na linha do tempo JÁ ajustada: começa onde o
+ * cantor começou (menos a margem) e termina onde parou (mais a margem),
+ * sem passar do início/fim da base. A contagem 3-2-1 nunca entra: o take
+ * já nasce cortado no início da base.
+ */
+export function voiceExcerptWindow(
+  take: VoiceTake,
+  latencyMs: number,
+  baseDurationSec: number
+): VoiceExcerptWindow {
+  const voiceStartSec = takePlacementSec(take, latencyMs);
+  const takeDurSec =
+    take.data.sampleRate > 0 && take.data.left.length > 0
+      ? take.data.left.length / take.data.sampleRate
+      : Math.max(0, take.durationSec);
+  const baseDur = Math.max(0, baseDurationSec);
+  const startSec = Math.min(baseDur, Math.max(0, voiceStartSec - VOICE_EXCERPT_MARGIN_SEC));
+  const endSec = Math.min(baseDur, Math.max(startSec, voiceStartSec + takeDurSec + VOICE_EXCERPT_MARGIN_SEC));
+  return { startSec, endSec, durationSec: endSec - startSec, voiceStartSec };
+}
+
+/**
  * Mixagem final: base (instrumental/karaokê JÁ no tom/tempo de exportação)
- * + voz processada no ponto certo. Pico limitado a 0,98 só atenuando quando
- * estoura — sem normalizar a música inteira por causa de um pico.
+ * + voz processada no ponto certo. Com range 'excerpt', recorta só a janela
+ * do trecho gravado (margem declarada nas pontas, fade curto anti-clique).
+ * Pico limitado a 0,98 só atenuando quando estoura — sem normalizar a
+ * música inteira por causa de um pico.
  */
 export function mixVoiceOverBase(
   base: StereoData,
   take: VoiceTake,
-  settings: VoiceMixSettings
+  settings: VoiceMixSettings,
+  range: VoiceMixRange = 'full'
 ): StereoData {
   const mix = clampVoiceMix(settings);
   const voice = renderVoiceProcessed(take, mix, base.sampleRate);
@@ -264,21 +309,44 @@ export function mixVoiceOverBase(
     left[at] += voice.left[i];
     right[at] += voice.right[i];
   }
+  // Recorte do trecho: só a janela gravada (+ margem), nada da música
+  // antes de começar a cantar nem depois de parar.
+  let outLeft = left;
+  let outRight = right;
+  if (range === 'excerpt') {
+    const win = voiceExcerptWindow(take, mix.latencyMs, base.left.length / base.sampleRate);
+    const from = Math.max(0, Math.min(total, Math.round(win.startSec * base.sampleRate)));
+    const to = Math.max(from, Math.min(total, Math.round(win.endSec * base.sampleRate)));
+    outLeft = left.slice(from, to);
+    outRight = right.slice(from, to);
+    // Fade curto nas pontas: o corte no meio da base/cauda do reverb não
+    // pode virar clique no arquivo baixado.
+    const fade = Math.min(Math.round(0.025 * base.sampleRate), Math.floor(outLeft.length / 2));
+    for (let i = 0; i < fade; i++) {
+      const g = fade > 1 ? i / (fade - 1) : 1;
+      outLeft[i] *= g;
+      outRight[i] *= g;
+      const j = outLeft.length - 1 - i;
+      outLeft[j] *= g;
+      outRight[j] *= g;
+    }
+  }
+
   let peak = 0;
-  for (let i = 0; i < total; i++) {
-    const a = Math.abs(left[i]);
-    const b = Math.abs(right[i]);
+  for (let i = 0; i < outLeft.length; i++) {
+    const a = Math.abs(outLeft[i]);
+    const b = Math.abs(outRight[i]);
     if (a > peak) peak = a;
     if (b > peak) peak = b;
   }
   if (peak > 0.98) {
     const g = 0.98 / peak;
-    for (let i = 0; i < total; i++) {
-      left[i] *= g;
-      right[i] *= g;
+    for (let i = 0; i < outLeft.length; i++) {
+      outLeft[i] *= g;
+      outRight[i] *= g;
     }
   }
-  return { left, right, sampleRate: base.sampleRate };
+  return { left: outLeft, right: outRight, sampleRate: base.sampleRate };
 }
 
 /** Só a voz processada (export avulso), com a cauda do preset. */

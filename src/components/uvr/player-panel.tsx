@@ -35,7 +35,7 @@ import { ONDA_AZUL } from '@/lib/landing-images';
 import { Spectrogram } from './spectrogram';
 import { LyricsPanel } from './lyrics-panel';
 import { VoiceRecorder } from './voice-recorder';
-import { clampVoiceMix, DEFAULT_VOICE_MIX, mixVoiceOverBase, renderVoiceOnly } from '@/lib/voice-recording';
+import { clampVoiceMix, DEFAULT_VOICE_MIX, mixVoiceOverBase, renderVoiceOnly, type VoiceMixRange } from '@/lib/voice-recording';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Slider } from '@/components/ui/slider';
@@ -619,16 +619,25 @@ export function PlayerPanel() {
    * Fase 3 — baixa a mixagem (instrumental no tom/tempo atuais + voz do take
    * processada) pelo mesmo caminho de exportação em segundo plano. A voz NÃO
    * passa pelo pitch/tempo: ela foi cantada ouvindo a base já ajustada.
+   * range 'excerpt' (padrão da UI) recorta só o trecho gravado; 'full' é a
+   * música completa com a voz no trecho cantado.
    */
-  const downloadVoiceMix = async (f: FileItem, take: VoiceTake) => {
+  const downloadVoiceMix = async (f: FileItem, take: VoiceTake, range: VoiceMixRange) => {
     const base = getVariantData(f, 'instrumental');
     if (!base) {
       addLog('Instrumental indisponível para montar a mixagem — processe a música primeiro.', 'warn');
       return;
     }
     const ptSuffix = pitchTempoSuffix(clampPitchTempo(f.pitchSemitones ?? 0, f.tempoRate ?? 1));
-    const name = `${baseName(f.name)}_mixagem-minha-voz${ptSuffix}.${settings.format}`;
-    addLog(`Exportando a mixagem com sua voz em segundo plano…`);
+    const name =
+      range === 'excerpt'
+        ? `${baseName(f.name)}_trecho-minha-voz${ptSuffix}.${settings.format}`
+        : `${baseName(f.name)}_mixagem-minha-voz${ptSuffix}.${settings.format}`;
+    addLog(
+      range === 'excerpt'
+        ? 'Exportando só o trecho gravado com sua voz em segundo plano…'
+        : 'Exportando a música completa com sua voz em segundo plano…'
+    );
     const prepared = await prepareExportStems(f, [
       { entryName: name, left: base.left, right: base.right, sampleRate: base.sampleRate },
     ]);
@@ -641,7 +650,8 @@ export function PlayerPanel() {
     const mixed = mixVoiceOverBase(
       { left: adjustedBase.left, right: adjustedBase.right, sampleRate: adjustedBase.sampleRate },
       take,
-      clampVoiceMix(f.voiceMix ?? DEFAULT_VOICE_MIX)
+      clampVoiceMix(f.voiceMix ?? DEFAULT_VOICE_MIX),
+      range
     );
     await runExport(
       'single',
@@ -1111,7 +1121,7 @@ export function PlayerPanel() {
               onBeforeRecord={pausePreserving}
               getBase={() => getVariantData(file, 'instrumental')}
               getGuide={() => getVariantData(file, 'vocals')}
-              onExportMix={(take) => void downloadVoiceMix(file, take)}
+              onExportMix={(take, range) => void downloadVoiceMix(file, take, range)}
               onExportVoice={(take) => void downloadVoiceOnly(file, take)}
               exporting={exporting !== null}
             />

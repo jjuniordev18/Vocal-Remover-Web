@@ -12,6 +12,8 @@ import {
   renderVoiceOnly,
   takeLevel,
   takePlacementSec,
+  voiceExcerptWindow,
+  VOICE_EXCERPT_MARGIN_SEC,
 } from '../src/lib/voice-recording';
 import type { StereoData, VoiceTake } from '../src/lib/types';
 import { readFileSync } from 'node:fs';
@@ -143,6 +145,50 @@ const recorderSrc = readFileSync(join(import.meta.dir, '..', 'src/components/uvr
 check('captura ligada à saída por ganho zero', recorderSrc.includes('capture.connect(silentSink)') && recorderSrc.includes('silentSink.gain.value = 0') && recorderSrc.includes('silentSink.connect(ctx.destination)'));
 check('medidor de nível ligado à saída por ganho zero', recorderSrc.includes('analyser.connect(silentSink)'));
 check('take silencioso avisa e não salva', recorderSrc.includes('level.silent') && recorderSrc.includes('captou silêncio'));
+
+// --- trecho gravado x música completa (regressão 01/01: gravou um trecho,
+// clicou em parar e o download veio com a música completa). Take de 1s a
+// partir de 1s numa base de 4s: o trecho tem 1s + 2× margem, nem mais.
+const win = voiceExcerptWindow(take, 0, 4);
+check('janela do trecho começa margem antes da voz', near(win.startSec, 1 - VOICE_EXCERPT_MARGIN_SEC));
+check('janela do trecho termina margem depois de parar', near(win.endSec, 2 + VOICE_EXCERPT_MARGIN_SEC));
+check('duração do trecho = take + margens', near(win.durationSec, 1 + 2 * VOICE_EXCERPT_MARGIN_SEC));
+const excerpt = mixVoiceOverBase(base, take, seco, 'excerpt');
+check('trecho baixado não é a música completa',
+  near(excerpt.left.length / sr, 1 + 2 * VOICE_EXCERPT_MARGIN_SEC, 2 / sr) && excerpt.left.length < base.left.length);
+check('trecho tem a voz somada à base', Math.max(...excerpt.left) > 0.35);
+check('margem inicial do trecho é só a base',
+  near(excerpt.left[Math.round(sr * VOICE_EXCERPT_MARGIN_SEC * 0.5)], 0.1, 0.01));
+check('pontas do trecho com fade anti-clique', Math.abs(excerpt.left[0]) < 0.01 && Math.abs(excerpt.left[excerpt.left.length - 1]) < 0.01);
+const full = mixVoiceOverBase(base, take, seco, 'full');
+check('completa mantém a música inteira', full.left.length === base.left.length);
+check('padrão sem range segue completa (compatibilidade)', mixVoiceOverBase(base, take, seco).left.length === base.left.length);
+
+// trecho colado no início/fim da música não inventa margem fora da base
+const winStart = voiceExcerptWindow({ ...take, startSec: 0 }, 0, 4);
+check('trecho no início não passa de 0', winStart.startSec === 0 && near(winStart.endSec, 1 + VOICE_EXCERPT_MARGIN_SEC));
+const winEnd = voiceExcerptWindow({ ...take, startSec: 3 }, 0, 4);
+check('trecho no fim não passa da base', winEnd.endSec === 4 && near(winEnd.startSec, 3 - VOICE_EXCERPT_MARGIN_SEC));
+
+// sincronia fina desloca a janela junto com a voz
+const winLate = voiceExcerptWindow(take, 500, 4);
+check('latência +500ms desloca a janela do trecho', near(winLate.startSec, 1.5 - VOICE_EXCERPT_MARGIN_SEC));
+
+// tom/tempo: take cantado a 0,90x a partir de 0,9s musicais entra em 1s real
+const winTempo = voiceExcerptWindow({ ...take, startSec: 0.9, tempoRate: 0.9 }, 0, 4 / 0.9);
+check('janela respeita o andamento do take', near(winTempo.voiceStartSec, 1));
+
+// só a voz já é o trecho gravado (sem base, sem música completa)
+check('só minha voz = duração do trecho', onlySeco.left.length === sr);
+
+// UI: padrão é o trecho, as duas opções estão claras e a prévia para junto
+check('UI oferece só o trecho gravado', recorderSrc.includes('Só o trecho gravado'));
+check('UI oferece música completa com minha voz', recorderSrc.includes('Música completa com minha voz'));
+check('padrão da UI é o trecho', recorderSrc.includes("useState<VoiceMixRange>('excerpt')"));
+check('prévia do trecho para onde o download para', recorderSrc.includes('win.durationSec'));
+const playerSrc = readFileSync(join(import.meta.dir, '..', 'src/components/uvr/player-panel.tsx'), 'utf8');
+check('export repassa o alcance escolhido', playerSrc.includes('downloadVoiceMix(file, take, range)'));
+check('arquivo do trecho tem nome próprio', playerSrc.includes('_trecho-minha-voz'));
 
 console.log(`test-voice-recording: ${passed} passaram, ${failed} falharam`);
 if (failed) process.exit(1);

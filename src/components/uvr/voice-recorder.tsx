@@ -18,6 +18,8 @@ import {
   micShouldFallback,
   renderVoiceProcessed,
   takeLevel,
+  voiceExcerptWindow,
+  VOICE_EXCERPT_MARGIN_SEC,
   VOICE_LATENCY_MAX_MS,
   VOICE_LATENCY_MIN_MS,
   VOICE_PRESETS,
@@ -25,6 +27,7 @@ import {
   VOICE_VOLUME_MAX_DB,
   VOICE_VOLUME_MIN_DB,
 } from '@/lib/voice-recording';
+import type { VoiceMixRange } from '@/lib/voice-recording';
 import {
   clampPitchTempo,
   createPitchTempoNode,
@@ -46,7 +49,7 @@ interface Props {
   onBeforeRecord: () => void;
   getBase: () => StereoData | null;
   getGuide: () => StereoData | null;
-  onExportMix: (take: VoiceTake) => void;
+  onExportMix: (take: VoiceTake, range: VoiceMixRange) => void;
   onExportVoice: (take: VoiceTake) => void;
   exporting: boolean;
 }
@@ -101,6 +104,9 @@ export function VoiceRecorder(props: Props) {
   const [elapsed, setElapsed] = useState(0);
   const [level, setLevel] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // Padrão: só o trecho gravado. Quem canta um refrão e aperta parar quer
+  // baixar o refrão, não a música inteira (regressão relatada em 01/01).
+  const [mixRange, setMixRange] = useState<VoiceMixRange>('excerpt');
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [deviceId, setDeviceId] = useState('');
 
@@ -413,7 +419,11 @@ export function VoiceRecorder(props: Props) {
     setElapsed(0);
   };
 
-  /** Prévia da mixagem: instrumental + voz do take, no ponto do take. */
+  /**
+   * Prévia da mixagem coerente com o alcance escolhido: 'excerpt' ouve só o
+   * trecho gravado (começa e para junto com o download); 'full' começa no
+   * take — pra ouvir a voz sem esperar a música toda — e segue até o fim.
+   */
   const previewMix = async (take: VoiceTake) => {
     stopPreview();
     const base = props.getBase();
@@ -434,18 +444,34 @@ export function VoiceRecorder(props: Props) {
       }
     }
     const startAt = ctx.currentTime + 0.08;
+    // Janela do trecho na linha ajustada; a base toca em tempo musical
+    // (playbackRate = tempo), então o offset dela é janela × tempo.
+    const win =
+      mixRange === 'excerpt'
+        ? voiceExcerptWindow(take, mix.latencyMs, base.left.length / base.sampleRate / pt.tempoRate)
+        : null;
+    const baseOffsetSec = win ? win.startSec * pt.tempoRate : take.startSec;
     const baseSrc = ctx.createBufferSource();
     baseSrc.buffer = toBuffer(ctx, base);
     baseSrc.playbackRate.value = isPitchTempoBypass(pt) ? 1 : pt.tempoRate;
     baseSrc.connect(effectNode);
-    baseSrc.start(startAt, Math.min(take.startSec, Math.max(0, baseSrc.buffer.duration - 0.01)));
+    baseSrc.start(startAt, Math.min(baseOffsetSec, Math.max(0, baseSrc.buffer.duration - 0.01)));
 
     const voice = renderVoiceProcessed(take, mix, ctx.sampleRate);
     const voiceSrc = ctx.createBufferSource();
     voiceSrc.buffer = toBuffer(ctx, voice);
     voiceSrc.connect(master);
-    const voiceDelay = Math.max(0, mix.latencyMs) / 1000;
-    voiceSrc.start(startAt + voiceDelay, Math.max(0, -mix.latencyMs) / 1000);
+    // Voz entra onde entrou na gravação (+ sincronia fina), relativa ao
+    // início do que está tocando: margem do trecho ou o próprio take.
+    const voiceAtSec = win ? win.voiceStartSec - win.startSec : mix.latencyMs / 1000;
+    voiceSrc.start(startAt + Math.max(0, voiceAtSec), Math.max(0, -voiceAtSec));
+
+    if (win) {
+      // Trecho para onde o download para — prévia não vaza p/ música toda.
+      const stopAt = startAt + Math.max(0.1, win.durationSec);
+      try { baseSrc.stop(stopAt); } catch { /* já parado */ }
+      try { voiceSrc.stop(stopAt); } catch { /* já parado */ }
+    }
 
     previewRef.current = { ctx, sources: [baseSrc, voiceSrc] };
     setPhase('preview');
@@ -668,7 +694,8 @@ export function VoiceRecorder(props: Props) {
                 >
                   <strong>Take {i + 1}</strong>{' '}
                   <span className="text-[var(--text-5)]">
-                    · {fmtTime(take.durationSec)} a partir de {fmtTime(take.startSec)} ·{' '}
+                    · {fmtTime(take.durationSec)} · de {fmtTime(take.startSec)} a{' '}
+                    {fmtTime(take.startSec + take.durationSec * take.tempoRate)} da música ·{' '}
                     {new Date(take.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
                   </span>
                   {takeLevels.get(take.id)?.silent && (
@@ -715,26 +742,59 @@ export function VoiceRecorder(props: Props) {
             </p>
           )}
           {activeTake && (
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              <Button
-                size="sm"
-                className="h-8 bg-[var(--accent)] px-3 text-[12px] font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
-                onClick={() => props.onExportMix(activeTake)}
-                disabled={exporting || recording}
-                aria-label="Baixar a mixagem: instrumental mais minha voz"
-              >
-                <Download className="size-3.5" /> Baixar mixagem (instrumental + voz)
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8 border-[var(--line-accent)] px-3 text-[12px] text-[var(--text-2)] hover:bg-[var(--bg-hover)]"
-                onClick={() => props.onExportVoice(activeTake)}
-                disabled={exporting || recording}
-                aria-label="Baixar só a minha voz gravada"
-              >
-                <Download className="size-3.5" /> Só minha voz
-              </Button>
+            <div className="space-y-1.5 pt-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[12px] text-[var(--text-4)]">Ao ouvir e baixar a mixagem:</span>
+                <button
+                  type="button"
+                  onClick={() => setMixRange('excerpt')}
+                  aria-pressed={mixRange === 'excerpt'}
+                  className={`rounded-md border px-2 py-0.5 text-[11px] transition ${mixRange === 'excerpt' ? 'border-transparent bg-[var(--accent)] font-bold text-[var(--accent-fg)]' : 'border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[var(--text-3)] hover:bg-[var(--bg-hover)]'}`}
+                >
+                  Só o trecho gravado
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMixRange('full')}
+                  aria-pressed={mixRange === 'full'}
+                  className={`rounded-md border px-2 py-0.5 text-[11px] transition ${mixRange === 'full' ? 'border-transparent bg-[var(--accent)] font-bold text-[var(--accent-fg)]' : 'border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[var(--text-3)] hover:bg-[var(--bg-hover)]'}`}
+                >
+                  Música completa com minha voz
+                </button>
+              </div>
+              <p className="text-[11px] leading-snug text-[var(--text-5)]">
+                {mixRange === 'excerpt'
+                  ? `Só de ${fmtTime(activeTake.startSec)} a ${fmtTime(activeTake.startSec + activeTake.durationSec * activeTake.tempoRate)} da música, onde você cantou — com ${String(VOICE_EXCERPT_MARGIN_SEC).replace('.', ',')}s de margem nas pontas. Nada antes de começar nem depois de parar.`
+                  : 'A música inteira, com sua voz entrando no trecho cantado. A prévia começa no take pra você ouvir a voz sem esperar a música toda.'}
+                {takes.length > 1 &&
+                  ' Vale só para o take ativo: takes gravados em outras posições não entram juntos — escolha o take na lista acima.'}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  size="sm"
+                  className="h-8 bg-[var(--accent)] px-3 text-[12px] font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                  onClick={() => props.onExportMix(activeTake, mixRange)}
+                  disabled={exporting || recording}
+                  aria-label={
+                    mixRange === 'excerpt'
+                      ? 'Baixar só o trecho gravado: instrumental mais minha voz'
+                      : 'Baixar a música completa com minha voz no trecho cantado'
+                  }
+                >
+                  <Download className="size-3.5" />{' '}
+                  {mixRange === 'excerpt' ? 'Baixar só o trecho gravado' : 'Baixar música completa com minha voz'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 border-[var(--line-accent)] px-3 text-[12px] text-[var(--text-2)] hover:bg-[var(--bg-hover)]"
+                  onClick={() => props.onExportVoice(activeTake)}
+                  disabled={exporting || recording}
+                  aria-label="Baixar só a minha voz do trecho gravado"
+                >
+                  <Download className="size-3.5" /> Só minha voz (trecho gravado)
+                </Button>
+              </div>
             </div>
           )}
         </div>
