@@ -257,7 +257,7 @@ export default function Home() {
           <div className="flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[var(--bg-elev)]/90 px-14 py-10">
             <UploadCloud className="size-12 text-[var(--accent)]" />
             <p className="text-[16px] font-bold text-[var(--text-1)]">Solte as músicas para adicionar à fila</p>
-            <p className="text-[12px] text-[var(--text-4)]">MP3 · WAV · FLAC · OGG · M4A</p>
+            <p className="text-[12px] text-[var(--text-4)]">MP3 · WAV · FLAC · OGG · M4A · MP4</p>
           </div>
         </div>
       )}

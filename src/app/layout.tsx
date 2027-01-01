@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000'),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3002'),
   title: "Vocal Remover Web — Separe vozes e instrumental no navegador",
   description:
     "Separação de vozes e instrumental 100% no navegador: IA local (HTDemucs/ONNX) ou DSP, karaokê com transcrição de letras, sem upload e sem cadastro.",

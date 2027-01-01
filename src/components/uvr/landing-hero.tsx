@@ -17,7 +17,7 @@ const STEPS: Step[] = [
   {
     icon: MousePointerClick,
     title: '1. Escolha a música',
-    text: 'Arraste um MP3, WAV, FLAC ou OGG para a janela. Nada é enviado para nenhum servidor.',
+    text: 'Arraste um MP3, WAV, FLAC, OGG ou um vídeo MP4 para a janela — o áudio é extraído no seu navegador. Nada é enviado para nenhum servidor.',
   },
   {
     icon: Sparkles,

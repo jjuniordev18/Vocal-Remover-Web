@@ -2,6 +2,8 @@
 
 Aplicação web para **remover o vocal de músicas** e gerar a versão instrumental, direto pelo navegador.
 
+Aceita arquivos de áudio (MP3, WAV, FLAC, OGG, M4A, AAC) e vídeo **MP4/MOV** — do vídeo, só a faixa de áudio é extraída, no próprio navegador e sem upload (limites: 100 MB e 15 min por arquivo, 10 por vez).
+
 ## Tecnologia
 
 - Next.js + TypeScript
@@ -14,6 +16,8 @@ Aplicação web para **remover o vocal de músicas** e gerar a versão instrumen
 npm install
 npm run dev
 ```
+
+Abre em http://localhost:3002 (porta deste projeto).
 
 ## Licença e créditos
 

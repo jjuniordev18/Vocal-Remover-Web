@@ -14,6 +14,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Progress } from '@/components/ui/progress';
 import { pickOutDir } from '@/lib/save';
+import { INPUT_ACCEPT_ATTR } from '@/lib/audio/input-formats';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Hint } from './hint';
@@ -175,7 +176,7 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
       <input
         ref={inputRef}
         type="file"
-        accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a,.aac"
+        accept={INPUT_ACCEPT_ATTR}
         multiple
         tabIndex={-1}
         aria-hidden="true"
@@ -220,7 +221,7 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
       {/* ENTRADA */}
       <Group title="Entrada" icon={FolderInput}>
         <div className="grid grid-cols-2 gap-2">
-          <Hint label="Escolher arquivos MP3, WAV, FLAC, OGG ou M4A — nada é enviado para a internet" side="bottom">
+          <Hint label="Escolher arquivos MP3, WAV, FLAC, OGG, M4A ou vídeo MP4/MOV (extrai o áudio) — nada é enviado para a internet" side="bottom">
             <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => inputRef.current?.click()}>
               <FolderInput className="size-4" /> Selecionar Entrada
             </Button>

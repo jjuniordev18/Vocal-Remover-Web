@@ -22,7 +22,7 @@ const SECTIONS: { id: string; label: string; icon: React.ComponentType<{ classNa
     title: 'Sua primeira separação em 4 passos',
     intro: 'Do arquivo ao stem pronto em menos de um minuto (motor DSP) — sem instalar nada.',
     steps: [
-      { title: '1 · Adicione a música', text: 'Arraste um MP3, WAV, FLAC, OGG ou M4A para qualquer área da janela, ou clique em “Selecionar Entrada”. Você também pode gerar um tom de demonstração se não tiver um arquivo à mão.' },
+      { title: '1 · Adicione a música', text: 'Arraste um MP3, WAV, FLAC, OGG, M4A ou um vídeo MP4/MOV para qualquer área da janela (do vídeo, só o áudio é extraído), ou clique em “Selecionar Entrada”. Você também pode gerar um tom de demonstração se não tiver um arquivo à mão.' },
       { title: '2 · Escolha o método', text: '“Rápido — DSP” separa em segundos, sem download nenhum. “IA — Demucs HTDemucs” tem qualidade máxima e baixa o modelo uma única vez (~164 MB, fica em cache no navegador).' },
       { title: '3 · Processe', text: 'Clique em “Iniciar Processamento”. Com “Processar automaticamente” ativo (padrão), a separação começa sozinha ao soltar o arquivo — e refaz quando você muda um ajuste.' },
       { title: '4 · Ouça e baixe', text: 'No player, alterne entre Original, Vozes e Instrumental em tempo real, mixe os stems e exporte em WAV 16 bits ou MP3.' },
@@ -94,7 +94,7 @@ const SECTIONS: { id: string; label: string; icon: React.ComponentType<{ classNa
       { icon: AlertTriangle, title: '“Ficou voz no instrumental (ou instrumento na voz)”', text: 'Troque para o motor IA — o DSP é heurístico e tem esse limite. Com IA, aumente o Overlap e, se estiver com pressa, aceite o custo de 1 Shift extra. Em mixagens muito processadas, artefatos leves são normais.', tone: 'warn' },
       { title: '“A IA está lenta”', text: 'Ative WebGPU (GPU Conversion), reduza o Segment Size, teste com Modo Amostra e evite Shifts na primeira rodada. Em CPUs sem WebGPU, uma música de 3–4 min pode levar alguns minutos — é o preço da IA local.' },
       { title: '“O modelo baixou de novo”', text: 'O cache mora no armazenamento do navegador. Evite o modo anônimo/privado (que descarta o cache ao fechar) e não limpe dados do site. A Central de Downloads mostra o status atual.' },
-      { title: '“Soltei o arquivo e nada aconteceu”', text: 'Confira a aba Log para ver o erro e o formato do arquivo. Formatos suportados: MP3, WAV, FLAC, OGG e M4A. Arquivos protegidos por DRM não são suportados.' },
+      { title: '“Soltei o arquivo e nada aconteceu”', text: 'Confira a aba Log para ver o erro e o formato do arquivo. Formatos suportados: MP3, WAV, FLAC, OGG, M4A e vídeo MP4/MOV com áudio AAC. Arquivos protegidos por DRM não são suportados.' },
       { title: '“Erro de memória em músicas longas”', text: 'Reduza o Segment Size, feche abas pesadas do navegador e processe um arquivo por vez. Em dispositivos com pouca RAM, prefira o motor DSP.' },
     ],
   },

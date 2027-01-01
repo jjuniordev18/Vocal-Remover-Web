@@ -11,6 +11,12 @@ import {
   MAX_FILES_PER_BATCH,
 } from '@/lib/types';
 import { decodeToStereo44k, generateDemoBuffers, buffersToWavFile } from '@/lib/audio/decode';
+import {
+  isSupportedInputFile,
+  isVideoInputFile,
+  decodeErrorMessage,
+  SUPPORTED_FORMATS_LABEL,
+} from '@/lib/audio/input-formats';
 import { dspKaraoke, dspSeparateAsync, dspSeparateLegacyAsync, dspExtendedStemsAsync } from '@/lib/audio/dsp';
 import { postProcessAsync, sumInstrumental } from '@/lib/postprocess';
 import { separateDemucs } from '@/lib/inference/demucs';
@@ -266,7 +272,6 @@ export const useStudio = create<StudioState>()(
     // Limites de entrada (valem para seletor E arrastar-e-soltar, que não
     // respeita o `accept` do input): tudo é decodificado inteiro na RAM,
     // então arquivo gigante / lote enorme matava a aba sem aviso.
-    const AUDIO_EXT = /\.(mp3|wav|flac|ogg|oga|m4a|aac|opus|webm)$/i;
     let batch = files;
     if (batch.length > MAX_FILES_PER_BATCH) {
       const msg = `Limite de ${MAX_FILES_PER_BATCH} arquivos por vez — ${batch.length - MAX_FILES_PER_BATCH} ficaram de fora. Adicione o restante depois.`;
@@ -275,8 +280,8 @@ export const useStudio = create<StudioState>()(
       batch = batch.slice(0, MAX_FILES_PER_BATCH);
     }
     for (const f of batch) {
-      if (!AUDIO_EXT.test(f.name) && !f.type.startsWith('audio/')) {
-        const msg = `"${f.name}" não é um arquivo de áudio suportado (MP3, WAV, FLAC, OGG, M4A ou AAC) e foi ignorado.`;
+      if (!isSupportedInputFile(f.name, f.type)) {
+        const msg = `"${f.name}" não é um arquivo suportado (${SUPPORTED_FORMATS_LABEL}) e foi ignorado.`;
         get().addLog(msg, 'warn');
         toast({ title: 'Arquivo ignorado', description: msg, variant: 'destructive' });
         continue;
@@ -296,7 +301,7 @@ export const useStudio = create<StudioState>()(
         status: 'fila',
         progress: 0,
         etaSec: null,
-        statusText: 'Decodificando…',
+        statusText: isVideoInputFile(f.name, f.type) ? 'Extraindo áudio do vídeo…' : 'Decodificando…',
         original: { left: new Float32Array(0), right: new Float32Array(0), sampleRate: 44100 },
         variants: {},
         available: ['original'],
@@ -311,7 +316,7 @@ export const useStudio = create<StudioState>()(
             files: s.files.filter((it) => it.id !== id),
             selectedFileId: s.selectedFileId === id ? null : s.selectedFileId,
           }));
-          const msg = `"${f.name}" tem ${(dur / 60).toFixed(1)} min — o limite é ${MAX_DURATION_SEC / 60} min por arquivo (tudo é processado na memória do navegador). Corte o áudio e tente de novo.`;
+          const msg = `"${f.name}" tem ${(dur / 60).toFixed(1)} min — o limite é ${MAX_DURATION_SEC / 60} min por arquivo (tudo é processado na memória do navegador). Corte o arquivo e tente de novo.`;
           get().addLog(msg, 'error');
           toast({ title: 'Áudio longo demais', description: msg, variant: 'destructive' });
           continue;
@@ -328,7 +333,12 @@ export const useStudio = create<StudioState>()(
               : it
           ),
         }));
-        get().addLog(`"${f.name}" carregado — ${dur.toFixed(1)} s, ${f.name.split('.').pop()?.toUpperCase()}`, 'ok');
+        get().addLog(
+          isVideoInputFile(f.name, f.type)
+            ? `"${f.name}" carregado — áudio extraído do vídeo, ${dur.toFixed(1)} s.`
+            : `"${f.name}" carregado — ${dur.toFixed(1)} s, ${f.name.split('.').pop()?.toUpperCase()}`,
+          'ok'
+        );
         // Guarda o original e já persiste o projeto (sobrevive ao refresh mesmo
         // que o usuário feche antes de processar).
         originalBlobs.set(id, f);
@@ -368,17 +378,20 @@ export const useStudio = create<StudioState>()(
         }
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
+        const friendly = decodeErrorMessage(f.name, f.type);
         set((s) => ({
           files: s.files.map((it) =>
             it.id === id
-              ? { ...it, status: 'erro', statusText: 'Erro', error: 'Formato não suportado ou arquivo corrompido' }
+              ? { ...it, status: 'erro', statusText: 'Erro', error: friendly }
               : it
           ),
         }));
-        get().addLog(`Erro ao decodificar "${f.name}": formato não suportado? ${msg}`, 'error');
+        get().addLog(`Erro ao decodificar "${f.name}": ${friendly} (${msg})`, 'error');
         toast({
-          title: 'Não foi possível decodificar o arquivo',
-          description: `"${f.name}" — formato não suportado ou arquivo corrompido.`,
+          title: isVideoInputFile(f.name, f.type)
+            ? 'Não foi possível extrair o áudio do vídeo'
+            : 'Não foi possível decodificar o arquivo',
+          description: friendly,
           variant: 'destructive',
         });
       }
