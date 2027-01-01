@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStudio, APP_BUILD } from '@/lib/studio-store';
-import type { FileItem, VariantKey } from '@/lib/types';
+import type { FileItem, VariantKey, VoiceTake } from '@/lib/types';
 import { VARIANT_COLORS, VARIANT_LABELS, fmtTime, fmtBytes } from '@/lib/types';
 import { projectsUsage } from '@/lib/project-db';
 import { dspKaraoke } from '@/lib/audio/dsp';
@@ -34,6 +34,8 @@ import { Waveform, usePeaks } from './waveform';
 import { ONDA_AZUL } from '@/lib/landing-images';
 import { Spectrogram } from './spectrogram';
 import { LyricsPanel } from './lyrics-panel';
+import { VoiceRecorder } from './voice-recorder';
+import { clampVoiceMix, DEFAULT_VOICE_MIX, mixVoiceOverBase, renderVoiceOnly } from '@/lib/voice-recording';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Slider } from '@/components/ui/slider';
@@ -377,6 +379,16 @@ export function PlayerPanel() {
     }
   };
 
+  /** Pausa mantendo a posição (a gravação da Fase 3 começa daqui). */
+  const pausePreserving = () => {
+    if (!playing) return;
+    playbackTokenRef.current++;
+    setPosition(Math.min(currentPosition(), duration));
+    stopSources();
+    setPlaying(false);
+    cancelAnimationFrame(rafRef.current);
+  };
+
   const stopAll = () => {
     playbackTokenRef.current++;
     stopSources();
@@ -601,6 +613,55 @@ export function PlayerPanel() {
       const msg = err instanceof Error ? err.message : String(err);
       addLog(`Falha ao exportar o projeto: ${msg}`, 'error');
     }
+  };
+
+  /**
+   * Fase 3 — baixa a mixagem (instrumental no tom/tempo atuais + voz do take
+   * processada) pelo mesmo caminho de exportação em segundo plano. A voz NÃO
+   * passa pelo pitch/tempo: ela foi cantada ouvindo a base já ajustada.
+   */
+  const downloadVoiceMix = async (f: FileItem, take: VoiceTake) => {
+    const base = getVariantData(f, 'instrumental');
+    if (!base) {
+      addLog('Instrumental indisponível para montar a mixagem — processe a música primeiro.', 'warn');
+      return;
+    }
+    const ptSuffix = pitchTempoSuffix(clampPitchTempo(f.pitchSemitones ?? 0, f.tempoRate ?? 1));
+    const name = `${baseName(f.name)}_mixagem-minha-voz${ptSuffix}.${settings.format}`;
+    addLog(`Exportando a mixagem com sua voz em segundo plano…`);
+    const prepared = await prepareExportStems(f, [
+      { entryName: name, left: base.left, right: base.right, sampleRate: base.sampleRate },
+    ]);
+    if (!prepared) {
+      setExporting(null);
+      exportCancelRef.current = null;
+      return;
+    }
+    const adjustedBase = prepared[0];
+    const mixed = mixVoiceOverBase(
+      { left: adjustedBase.left, right: adjustedBase.right, sampleRate: adjustedBase.sampleRate },
+      take,
+      clampVoiceMix(f.voiceMix ?? DEFAULT_VOICE_MIX)
+    );
+    await runExport(
+      'single',
+      [{ entryName: name, left: mixed.left, right: mixed.right, sampleRate: mixed.sampleRate }],
+      [],
+      name
+    );
+  };
+
+  /** Fase 3 — baixa só a voz gravada, com o preset/volume escolhidos. */
+  const downloadVoiceOnly = async (f: FileItem, take: VoiceTake) => {
+    const name = `${baseName(f.name)}_minha-voz.${settings.format}`;
+    const voice = renderVoiceOnly(take, clampVoiceMix(f.voiceMix ?? DEFAULT_VOICE_MIX));
+    addLog(`Exportando só sua voz em segundo plano…`);
+    await runExport(
+      'single',
+      [{ entryName: name, left: voice.left, right: voice.right, sampleRate: voice.sampleRate }],
+      [],
+      name
+    );
   };
 
   // ---------------------------------------------------------------- render helpers
@@ -1038,6 +1099,22 @@ export function PlayerPanel() {
               })}
               <p className="col-span-2 text-[11px] leading-snug text-[var(--text-5)] sm:col-span-4">Mudo, solo e volume aplicam na hora enquanto toca.</p>
             </div>
+          )}
+
+          {/* gravar minha voz (Fase 3) */}
+          {done && (
+            <VoiceRecorder
+              file={file}
+              done={done}
+              getPosition={currentPosition}
+              duration={duration}
+              onBeforeRecord={pausePreserving}
+              getBase={() => getVariantData(file, 'instrumental')}
+              getGuide={() => getVariantData(file, 'vocals')}
+              onExportMix={(take) => void downloadVoiceMix(file, take)}
+              onExportVoice={(take) => void downloadVoiceOnly(file, take)}
+              exporting={exporting !== null}
+            />
           )}
 
           {/* downloads */}

@@ -16,7 +16,8 @@
  * quebram o app (o comportamento volta a ser "não persistir").
  */
 
-import type { FileItem, StereoData, VariantKey } from './types';
+import type { FileItem, StereoData, VariantKey, VoiceMixSettings } from './types';
+import { clampVoiceMix } from './voice-recording';
 
 const DB_NAME = 'vrw-projects-v1';
 const STORE = 'files';
@@ -41,6 +42,19 @@ export interface PersistedProject {
   /** Tom/tempo do player (Fase 1) — restaurados junto com o projeto. */
   pitchSemitones?: number;
   tempoRate?: number;
+  /** Takes da voz gravada (Fase 3) em PCM 16 bits + ajustes da mixagem. */
+  voiceTakes?: Array<{
+    id: string;
+    createdAt: number;
+    startSec: number;
+    durationSec: number;
+    pitchSemitones: number;
+    tempoRate: number;
+    sampleRate: number;
+    stored: StoredVariant;
+  }>;
+  activeVoiceTakeId?: string | null;
+  voiceMix?: VoiceMixSettings;
   /** Amostras do "original" desta sessão (restaurações cortam o blob nisso). */
   originalSamples: number;
   sampleRate: number;
@@ -179,6 +193,23 @@ export async function putProject(item: FileItem, blob: Blob | null): Promise<voi
     audioBytes += stored.l.byteLength + stored.r.byteLength;
   }
 
+  const voiceTakes: NonNullable<PersistedProject['voiceTakes']> = [];
+  for (const take of item.voiceTakes ?? []) {
+    if (!take.data || take.data.left.length === 0) continue;
+    const stored = stereoToStored(take.data);
+    voiceTakes.push({
+      id: take.id,
+      createdAt: take.createdAt,
+      startSec: take.startSec,
+      durationSec: take.durationSec,
+      pitchSemitones: take.pitchSemitones,
+      tempoRate: take.tempoRate,
+      sampleRate: take.data.sampleRate,
+      stored,
+    });
+    audioBytes += stored.l.byteLength + stored.r.byteLength;
+  }
+
   const rec: PersistedProject = {
     id: item.id,
     name: item.name,
@@ -192,6 +223,9 @@ export async function putProject(item: FileItem, blob: Blob | null): Promise<voi
     vocalResidualPct: item.vocalResidualPct,
     pitchSemitones: item.pitchSemitones,
     tempoRate: item.tempoRate,
+    voiceTakes,
+    activeVoiceTakeId: item.activeVoiceTakeId ?? null,
+    voiceMix: item.voiceMix ? clampVoiceMix(item.voiceMix) : undefined,
     originalSamples: item.original.left.length,
     sampleRate: item.original.sampleRate,
     savedAt: Date.now(),

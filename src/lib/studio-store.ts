@@ -2,7 +2,8 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { FileItem, Settings, StereoData, VariantKey } from '@/lib/types';
+import type { FileItem, Settings, StereoData, VariantKey, VoiceMixSettings, VoiceTake } from '@/lib/types';
+import { clampVoiceMix, DEFAULT_VOICE_MIX, loadPendingVoiceMix } from '@/lib/voice-recording';
 import {
   DEFAULT_SETTINGS,
   SEPARATION_KEYS,
@@ -95,6 +96,12 @@ interface StudioState {
 
   /** Tom/tempo do player e da exportação (Fase 1), por arquivo, persistido. */
   setPitchTempo: (fileId: string, pitchSemitones: number, tempoRate: number) => void;
+
+  /** Takes da voz gravada (Fase 3) — salvos no projeto, só locais. */
+  addVoiceTake: (fileId: string, take: VoiceTake) => void;
+  removeVoiceTake: (fileId: string, takeId: string) => void;
+  setActiveVoiceTake: (fileId: string, takeId: string | null) => void;
+  setVoiceMix: (fileId: string, patch: Partial<VoiceMixSettings>) => void;
 
 /**
  * Documento de letra por arquivo (legendas karaokê).
@@ -361,6 +368,15 @@ export const useStudio = create<StudioState>()(
             `Tom/tempo do projeto importado reaplicados a "${f.name}": ${pitchLabel(pendingPt.pitchSemitones)}, ${tempoLabel(pendingPt.tempoRate)}.`,
             'ok'
           );
+          persistProjectSafe(id);
+        }
+        // Ajustes de voz de um projeto importado antes de carregar o arquivo?
+        const pendingVoice = loadPendingVoiceMix(f.name);
+        if (pendingVoice) {
+          set((s) => ({
+            files: s.files.map((it) => (it.id === id ? { ...it, voiceMix: pendingVoice } : it)),
+          }));
+          get().addLog(`Ajustes de voz do projeto importado reaplicados a "${f.name}".`, 'ok');
           persistProjectSafe(id);
         }
         // Letra salva anteriormente para este arquivo? Restaura automaticamente.
@@ -644,6 +660,61 @@ export const useStudio = create<StudioState>()(
     );
   },
 
+  addVoiceTake: (fileId, take) => {
+    set((s) => ({
+      files: s.files.map((f) =>
+        f.id === fileId
+          ? { ...f, voiceTakes: [...(f.voiceTakes ?? []), take], activeVoiceTakeId: take.id }
+          : f
+      ),
+    }));
+    persistProjectSafe(fileId);
+    get().addLog('Take de voz gravado e salvo no projeto (só neste dispositivo).', 'ok');
+  },
+
+  removeVoiceTake: (fileId, takeId) => {
+    set((s) => ({
+      files: s.files.map((f) => {
+        if (f.id !== fileId) return f;
+        const voiceTakes = (f.voiceTakes ?? []).filter((t) => t.id !== takeId);
+        return {
+          ...f,
+          voiceTakes,
+          activeVoiceTakeId:
+            f.activeVoiceTakeId === takeId ? (voiceTakes[voiceTakes.length - 1]?.id ?? null) : f.activeVoiceTakeId,
+        };
+      }),
+    }));
+    persistProjectSafe(fileId);
+  },
+
+  setActiveVoiceTake: (fileId, takeId) => {
+    set((s) => ({
+      files: s.files.map((f) => (f.id === fileId ? { ...f, activeVoiceTakeId: takeId } : f)),
+    }));
+    persistProjectSafe(fileId);
+  },
+
+  setVoiceMix: (fileId, patch) => {
+    set((s) => ({
+      files: s.files.map((f) =>
+        f.id === fileId
+          ? { ...f, voiceMix: clampVoiceMix({ ...(f.voiceMix ?? DEFAULT_VOICE_MIX), ...patch }) }
+          : f
+      ),
+    }));
+    // Debounce igual ao tom/tempo: slider não regrava o projeto a cada tick.
+    const prev = pitchTempoPersistTimers.get(fileId);
+    if (prev) clearTimeout(prev);
+    pitchTempoPersistTimers.set(
+      fileId,
+      setTimeout(() => {
+        pitchTempoPersistTimers.delete(fileId);
+        persistProjectSafe(fileId);
+      }, 800)
+    );
+  },
+
   setLyricsDoc: (fileId, doc) => {
     const file = get().files.find((f) => f.id === fileId);
     set((s) => {
@@ -714,6 +785,17 @@ export const useStudio = create<StudioState>()(
           karaokeCachedAt: rec.karaokeCachedAt,
           vocalResidualPct: rec.vocalResidualPct,
           ...clampPitchTempo(rec.pitchSemitones ?? 0, rec.tempoRate ?? 1),
+          voiceTakes: (rec.voiceTakes ?? []).map((t) => ({
+            id: t.id,
+            createdAt: t.createdAt,
+            startSec: t.startSec,
+            durationSec: t.durationSec,
+            pitchSemitones: t.pitchSemitones,
+            tempoRate: t.tempoRate,
+            data: storedToStereo(t.stored, t.sampleRate),
+          })),
+          activeVoiceTakeId: rec.activeVoiceTakeId ?? null,
+          voiceMix: rec.voiceMix ? clampVoiceMix(rec.voiceMix) : undefined,
         });
       } catch {
         failed++;

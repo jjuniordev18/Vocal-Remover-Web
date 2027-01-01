@@ -24,6 +24,35 @@ export interface Peaks {
 
 export type FileStatus = 'fila' | 'processando' | 'pausado' | 'concluido' | 'erro';
 
+/** Preset de voz gravada (Fase 3) — kit enxuto, sem prometer estúdio. */
+export type VoiceMixPreset = 'seco' | 'sala' | 'palco';
+
+/** Ajustes da gravação/mixagem da própria voz, por arquivo. */
+export interface VoiceMixSettings {
+  /** Volume da voz original de referência (guia) ao gravar, 0..1. */
+  guideVolume: number;
+  /** Ouvir a própria voz no fone ao gravar (padrão desligado: eco sem fone). */
+  monitor: boolean;
+  /** Volume da voz gravada na mixagem, em dB (−24..+12). */
+  volumeDb: number;
+  preset: VoiceMixPreset;
+  /** Ajuste fino manual de sincronia, em ms (−500..+500). */
+  latencyMs: number;
+}
+
+/** Um take da voz do usuário sobre a base (Fase 3). Áudio só local. */
+export interface VoiceTake {
+  id: string;
+  createdAt: number;
+  /** Início na linha do tempo musical original (segundos). */
+  startSec: number;
+  durationSec: number;
+  /** Tom/tempo da base quando o take foi cantado (a voz não é pitch-shiftada). */
+  pitchSemitones: number;
+  tempoRate: number;
+  data: StereoData;
+}
+
 export interface FileItem {
   id: string;
   name: string;
@@ -49,6 +78,10 @@ export interface FileItem {
   pitchSemitones?: number;
   /** Andamento do player/exportação (0,75..1,25; ausente = 1, sem mudar o tom). */
   tempoRate?: number;
+  /** Takes da voz gravada (Fase 3) — salvos no projeto (IndexedDB). */
+  voiceTakes?: VoiceTake[];
+  activeVoiceTakeId?: string | null;
+  voiceMix?: VoiceMixSettings;
 }
 
 export interface Settings {

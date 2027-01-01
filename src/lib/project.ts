@@ -5,7 +5,8 @@
 
 'use client';
 
-import type { Settings, FileItem } from './types';
+import type { Settings, FileItem, VoiceMixSettings } from './types';
+import { clampVoiceMix, parseVoiceMix } from './voice-recording';
 import type { LyricDoc } from './lyrics';
 import { clampPitchTempo, parsePitchTempo, type PitchTempo } from './audio/pitch-tempo';
 
@@ -18,6 +19,8 @@ export interface ProjectFile {
   settings: Settings;
   /** Tom/tempo do player (Fase 1) — reaplicados ao importar. */
   pitchTempo?: PitchTempo;
+  /** Ajustes da voz gravada (Fase 3) — o áudio do take NÃO vai no arquivo. */
+  voiceMix?: VoiceMixSettings;
   quality?: { vocalResidualPct?: number };
   lyrics?: LyricDoc;
 }
@@ -38,6 +41,7 @@ export function buildProject(opts: {
     engineUsed: opts.file.engineUsed,
     settings: { ...opts.settings },
     pitchTempo: clampPitchTempo(opts.file.pitchSemitones ?? 0, opts.file.tempoRate ?? 1),
+    voiceMix: opts.file.voiceMix ? clampVoiceMix(opts.file.voiceMix) : undefined,
     quality: { vocalResidualPct: opts.file.vocalResidualPct },
     lyrics: opts.lyrics,
   };
@@ -58,5 +62,6 @@ export function parseProject(json: string): ProjectFile {
   // Tom/tempo fora da faixa ou com tipo errado não entram no app: normaliza
   // para a faixa válida ou descarta o campo (projetos antigos não o têm).
   const pitchTempo = parsePitchTempo(p.pitchTempo);
-  return { ...(p as ProjectFile), pitchTempo: pitchTempo ?? undefined };
+  const voiceMix = parseVoiceMix(p.voiceMix);
+  return { ...(p as ProjectFile), pitchTempo: pitchTempo ?? undefined, voiceMix: voiceMix ?? undefined };
 }

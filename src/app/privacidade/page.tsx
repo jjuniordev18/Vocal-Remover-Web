@@ -37,6 +37,7 @@ export default function PrivacidadePage() {
           <ul className="list-disc space-y-2 pl-6">
             <li>A leitura e decodificação dos arquivos que você abre (áudio e a faixa de áudio de vídeos MP4/MOV).</li>
             <li>A separação de voz e stems, tanto no motor de IA (HTDemucs) quanto no motor rápido DSP.</li>
+            <li>A gravação da sua voz pelo microfone, quando você clica em gravar: a permissão só é pedida nessa hora, a voz é processada e salva só neste aparelho (IndexedDB) e nunca é enviada para servidores.</li>
             <li>A transcrição de letra com Whisper, o player, o mixer, os ajustes de tom/andamento e a exportação.</li>
             <li>Os seus projetos salvos: ficam no armazenamento do próprio navegador (IndexedDB), neste aparelho.</li>
           </ul>

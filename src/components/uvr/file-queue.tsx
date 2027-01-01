@@ -9,6 +9,7 @@ import { fmtBytes, fmtTime } from '@/lib/types';
 import { parseProject } from '@/lib/project';
 import { pitchLabel, savePendingPitchTempo, tempoLabel } from '@/lib/audio/pitch-tempo';
 import { saveLyricsToLocal } from '@/lib/lyrics';
+import { savePendingVoiceMix } from '@/lib/voice-recording';
 import { toast } from '@/hooks/use-toast';
 import { Hint } from './hint';
 import {
@@ -50,6 +51,7 @@ export function FileQueue() {
   const setSettings = useStudio((s) => s.setSettings);
   const setLyricsDoc = useStudio((s) => s.setLyricsDoc);
   const setPitchTempo = useStudio((s) => s.setPitchTempo);
+  const setVoiceMix = useStudio((s) => s.setVoiceMix);
   const addLog = useStudio((s) => s.addLog);
 
   // seleção para "processar selecionados" (estado local da fila; ids mortos são
@@ -103,6 +105,15 @@ export function FileQueue() {
             `Tom/tempo do projeto (${pitchLabel(p.pitchTempo.pitchSemitones)}, ${tempoLabel(p.pitchTempo.tempoRate)}) entram automaticamente quando você carregar "${p.file.name}".`,
             'ok'
           );
+        }
+      }
+      if (p.voiceMix) {
+        if (target) {
+          setVoiceMix(target.id, p.voiceMix);
+          addLog(`Ajustes de voz do projeto aplicados a "${target.name}".`, 'ok');
+        } else {
+          savePendingVoiceMix(p.file.name, p.voiceMix);
+          addLog(`Ajustes de voz do projeto entram automaticamente quando você carregar "${p.file.name}".`, 'ok');
         }
       }
       if (p.lyrics && p.lyrics.lines.length) {
