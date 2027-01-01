@@ -27,7 +27,7 @@ import { getCachedModel, downloadModel } from '@/lib/inference/model-cache';
 import type { LyricDoc } from '@/lib/lyrics';
 import { loadLyricsFromLocal, parseLyricDoc, saveLyricsToLocal } from '@/lib/lyrics';
 import type { WhisperModelKey } from '@/lib/whisper';
-import { transcribeStereo, WHISPER_MODELS } from '@/lib/whisper';
+import { transcribeStereo, WHISPER_MODELS, friendlyTranscribeError } from '@/lib/whisper';
 import { toast } from '@/hooks/use-toast';
 import {
   clampPitchTempo,
@@ -902,10 +902,11 @@ export const useStudio = create<StudioState>()(
       if (msg === '__CANCEL__') {
         get().addLog('Transcrição cancelada pelo usuário.', 'warn');
       } else {
-        get().addLog(`Erro na transcrição: ${msg}`, 'error');
+        // Tela só em português acionável; o erro original fica no registro.
+        get().addLog(`Erro na transcrição (original): ${msg}`, 'error');
         toast({
           title: 'Erro na transcrição automática',
-          description: msg.slice(0, 160),
+          description: friendlyTranscribeError(msg).slice(0, 220),
           variant: 'destructive',
         });
       }

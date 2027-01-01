@@ -54,7 +54,9 @@ const cancelledJobs = new Set<number>();
 const post = (m: Record<string, unknown>, transfer?: Transferable[]) => ctx.postMessage(m, transfer);
 
 async function runJob(req: Extract<WorkerReq, { type: 'run' }>): Promise<void> {
-  const { jobId, kind, format, mp3Kbps, stems, extraFiles } = req;
+  const { jobId, kind, format, mp3Kbps } = req;
+  const stems = Array.isArray(req.stems) ? req.stems.filter((x) => x?.left && x?.right) : [];
+  const extraFiles = Array.isArray(req.extraFiles) ? req.extraFiles : [];
   const isCancelled = () => cancelledJobs.has(jobId);
 
   const totalSamples = stems.reduce((acc, s) => acc + s.left.length, 0);

@@ -9,7 +9,7 @@
 // ============================================================================
 
 import type { TimedLyric } from '@/lib/lyrics';
-import { WHISPER_MODELS, planBoundaries, groupWordsIntoLines, type WhisperModelKey } from './whisper-core';
+import { WHISPER_MODELS, planBoundaries, groupWordsIntoLines, parseWhisperOutput, friendlyTranscribeError, type WhisperModelKey, type WhisperWord } from './whisper-core';
 
 /** Escopo do worker (evita referenciar a lib DOM dentro do arquivo). */
 const ctx = self as unknown as {
@@ -27,7 +27,7 @@ let cancelled = false;
 
 interface PipelineLike {
   (audio: Float32Array, opts: Record<string, unknown>): Promise<{
-    text: string;
+    text?: string;
     chunks?: Array<{ text: string; timestamp: [number | null, number | null] }>;
   }>;
 }
@@ -115,9 +115,19 @@ async function run(jobId: number, audio: Float32Array, modelKey: WhisperModelKey
   post({ type: 'log', jobId, msg: `Transcrição: ${nChunks} segmento(s) cortado(s) em pausas de energia mínima.` });
 
   const lang = language && language.length ? language : undefined;
-  const allWords: Array<{ text: string; start: number; end: number }> = [];
+  const allWords: WhisperWord[] = [];
   let wordLevel = true;
   let segmentsOnly = 0;
+  let failedSegments = 0;
+  let lastError: unknown = null;
+
+  // Três tentativas por segmento, da mais rica à mais simples. Falha num
+  // segmento NÃO derruba a transcrição inteira: aproveita os demais e avisa.
+  const attempts: Array<{ label: string; opts: Record<string, unknown>; word: boolean }> = [
+    { label: 'palavra a palavra', opts: { return_timestamps: 'word' }, word: true },
+    { label: 'por verso', opts: { return_timestamps: true }, word: false },
+    { label: 'texto puro', opts: { return_timestamps: false }, word: false },
+  ];
 
   for (let c = 0; c < nChunks; c++) {
     if (cancelled) throw new Error('__CANCEL__');
@@ -126,56 +136,60 @@ async function run(jobId: number, audio: Float32Array, modelKey: WhisperModelKey
     const e = boundaries[c + 1];
     const seg = audio.slice(s, e);
     const offset = s / 16000;
+    const segSec = seg.length / 16000;
 
     post({ type: 'stage', jobId, stage: 'infer', pct: c / nChunks, statusText: `Transcrevendo ${c + 1}/${nChunks} (Whisper ${modelKey})…` });
 
-    let chunks: Array<{ text: string; timestamp: [number | null, number | null] }> | undefined;
-    try {
-      const out = await pipe(seg, {
-        return_timestamps: 'word',
-        ...(lang ? { language: lang } : {}),
-        task: 'transcribe',
-      });
-      chunks = out.chunks;
-      if (!chunks || !chunks.length) {
-        // trecho instrumental/sem voz — nada a transcrever aqui
-        post({ type: 'log', jobId, msg: `Segmento ${c + 1}/${nChunks}: sem fala detectada (instrumental?).` });
-        continue;
+    let got: WhisperWord[] = [];
+    let gotApproximate = false;
+    let segmentError: unknown = null;
+    for (const attempt of attempts) {
+      try {
+        const out = await pipe(seg, {
+          ...attempt.opts,
+          ...(lang ? { language: lang } : {}),
+          task: 'transcribe',
+        });
+        const parsed = parseWhisperOutput(out, offset, segSec, attempt.word);
+        if (parsed.words.length) {
+          got = parsed.words;
+          gotApproximate = parsed.approximate;
+          if (!attempt.word || parsed.approximate) { wordLevel = false; segmentsOnly++; }
+          break;
+        }
+        // saída vazia sem erro = trecho sem voz; não adianta tentar mais simples
+        segmentError = null;
+        break;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg === '__CANCEL__') throw err;
+        segmentError = err;
+        post({ type: 'log', jobId, msg: `Segmento ${c + 1}/${nChunks}: tentativa ${attempt.label} falhou (${msg.slice(0, 120)}) — tentando forma mais simples.`, level: 'warn' });
       }
-    } catch (err) {
-      // timestamps por palavra podem falhar em casos raros → tenta por segmento
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg === '__CANCEL__') throw err;
-      post({ type: 'log', jobId, msg: `Timestamps por palavra falharam aqui (${msg.slice(0, 80)}) — usando por verso.`, level: 'warn' });
-      wordLevel = false;
-      const out = await pipe(seg, {
-        return_timestamps: true,
-        ...(lang ? { language: lang } : {}),
-        task: 'transcribe',
-      });
-      chunks = out.chunks;
-      if (!chunks || !chunks.length) continue;
-      segmentsOnly++;
     }
 
-    for (const ch of chunks) {
-      const text = ch.text.trim();
-      if (!text) continue;
-      const [a, b] = ch.timestamp;
-      const start = (a ?? 0) + offset;
-      const end = (b ?? a ?? 0) + offset;
-      if (!isFinite(start)) continue;
-      // chunk é uma palavra OU um verso (no fallback) — ambos entram na mesma lista
-      const words = text.split(/\s+/).filter(Boolean);
-      if (words.length === 1 || !wordLevel) {
-        const per = words.length > 1 ? Math.max(0.12, (end - start) / words.length) : 0;
-        words.forEach((w, i) => {
-          allWords.push({ text: w, start: start + i * per, end: start + (i + 1) * per });
-        });
-      } else {
-        allWords.push({ text, start, end });
+    if (got.length) {
+      allWords.push(...got);
+      if (gotApproximate) {
+        post({ type: 'log', jobId, msg: `Segmento ${c + 1}/${nChunks}: letra sem tempos do modelo — tempos estimados pelo trecho, confira no player.`, level: 'warn' });
       }
+    } else if (segmentError) {
+      failedSegments++;
+      lastError = segmentError;
+      post({ type: 'log', jobId, msg: `Segmento ${c + 1}/${nChunks} não transcreveu e foi pulado — o restante continua.`, level: 'warn' });
+    } else {
+      post({ type: 'log', jobId, msg: `Segmento ${c + 1}/${nChunks}: sem fala detectada (instrumental?).` });
     }
+  }
+
+  if (!allWords.length && failedSegments > 0) {
+    // nada aproveitável: erro claro em português, original só no log
+    const original = lastError instanceof Error ? lastError.message : String(lastError ?? '');
+    post({ type: 'log', jobId, msg: `Transcrição falhou em todos os segmentos. Erro original: ${original.slice(0, 300)}`, level: 'error' });
+    throw new Error(friendlyTranscribeError(lastError));
+  }
+  if (failedSegments > 0) {
+    post({ type: 'log', jobId, msg: `${failedSegments} segmento(s) falharam e foram pulados — a letra veio parcial, confira os buracos no player.`, level: 'warn' });
   }
 
   post({ type: 'stage', jobId, stage: 'infer', pct: 1, statusText: 'Organizando versos…' });
@@ -194,8 +208,11 @@ ctx.onmessage = (e: MessageEvent) => {
   if (msg.type === 'run') {
     cancelled = false;
     run(msg.jobId, msg.audio, msg.model, msg.language, msg.device).catch((err) => {
-      const message = err instanceof Error ? err.message : String(err);
-      post({ type: 'error', jobId: msg.jobId, message });
+      const original = err instanceof Error ? err.message : String(err);
+      if (original !== '__CANCEL__') {
+        post({ type: 'log', jobId: msg.jobId, msg: `Erro original da transcrição: ${original.slice(0, 300)}`, level: 'error' });
+      }
+      post({ type: 'error', jobId: msg.jobId, message: friendlyTranscribeError(err) });
     });
   }
 };

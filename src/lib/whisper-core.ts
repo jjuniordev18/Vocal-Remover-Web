@@ -56,7 +56,12 @@ export function planBoundaries(mono: Float32Array, targetSec = TARGET_CHUNK_SEC)
         best = i;
       }
     }
-    bounds.push(best * hop);
+    // Teto rígido: o Whisper trabalha em janelas de 30 s — segmento acima
+    // disso faz a lib falhar por dentro (ex.: ".reduce" de undefined nos
+    // timestamps por palavra). Vale de energia nunca passa de 28 s.
+    const prev = bounds[bounds.length - 1];
+    const bound = Math.min(best * hop, prev + 28 * fs);
+    bounds.push(Math.max(bound, prev + Math.floor(4 * fs)));
     target += targetSec;
   }
   bounds.push(total);
@@ -66,7 +71,7 @@ export function planBoundaries(mono: Float32Array, targetSec = TARGET_CHUNK_SEC)
 /** Agrupa palavras cronometradas em versos: quebra em pausas (>maxGap s) ou
  *  comprimento máximo. `t` da linha = início da 1ª palavra. */
 export function groupWordsIntoLines(
-  words: Array<{ text: string; start: number; end: number }>,
+  words: Array<{ text: string; start: number; end: number }> | null | undefined,
   maxGap = 1.1,
   maxChars = 46
 ): TimedLyric[] {
@@ -85,9 +90,10 @@ export function groupWordsIntoLines(
     cur = [];
   };
 
-  for (let i = 0; i < words.length; i++) {
-    const w = words[i];
-    if (!w.text.trim()) continue;
+  for (let i = 0; i < (words?.length ?? 0); i++) {
+    const w = words![i];
+    if (!w || typeof w.text !== 'string' || !w.text.trim()) continue;
+    if (!Number.isFinite(w.start)) continue;
     if (cur.length) {
       const gap = w.start - cur[cur.length - 1].end;
       const len = cur.reduce((a, x) => a + x.text.length + 1, 0);
@@ -97,6 +103,81 @@ export function groupWordsIntoLines(
   }
   flush();
   return lines.filter((l) => l.text.length > 0);
+}
+
+
+// ------------------------------------------------- saída do transformers.js
+
+export interface WhisperWord { text: string; start: number; end: number }
+
+/** Formato cru que o pipeline ASR pode devolver — tudo opcional de propósito:
+ *  sem chunks, sem timestamp, texto vazio e até saída indefinida acontecem
+ *  (trecho instrumental, modelo base, áudio curto) e nada disso pode quebrar. */
+export interface WhisperOutputLike {
+  text?: unknown;
+  chunks?: Array<{ text?: unknown; timestamp?: unknown }> | null;
+}
+
+/** Converte a saída crua do Whisper em palavras cronometradas, tolerando
+ *  qualquer formato parcial. Sem chunks mas com texto: distribui as palavras
+ *  pelo intervalo do segmento (aproximação declarada via `approximate`). */
+export function parseWhisperOutput(
+  out: WhisperOutputLike | null | undefined,
+  offsetSec: number,
+  segmentSec: number,
+  wordLevel: boolean
+): { words: WhisperWord[]; approximate: boolean } {
+  const words: WhisperWord[] = [];
+  const chunks = Array.isArray(out?.chunks) ? out.chunks : [];
+  for (const ch of chunks) {
+    const text = typeof ch?.text === 'string' ? ch.text.trim() : '';
+    if (!text) continue;
+    const ts = Array.isArray(ch.timestamp) ? ch.timestamp : [];
+    const a = typeof ts[0] === 'number' && Number.isFinite(ts[0]) ? ts[0] : 0;
+    const b = typeof ts[1] === 'number' && Number.isFinite(ts[1]) ? ts[1] : a;
+    const start = a + offsetSec;
+    const end = Math.max(start, b + offsetSec);
+    const parts = text.split(/\s+/).filter(Boolean);
+    if (parts.length === 1 || wordLevel) {
+      words.push({ text, start, end });
+    } else {
+      const per = Math.max(0.12, (end - start) / parts.length);
+      parts.forEach((w, i) => words.push({ text: w, start: start + i * per, end: start + (i + 1) * per }));
+    }
+  }
+  if (words.length) return { words, approximate: false };
+  const text = typeof out?.text === 'string' ? out.text.trim() : '';
+  if (!text) return { words: [], approximate: false };
+  const parts = text.split(/\s+/).filter(Boolean);
+  const dur = Math.max(0.5, segmentSec);
+  const per = dur / parts.length;
+  return {
+    words: parts.map((w, i) => ({ text: w, start: offsetSec + i * per, end: offsetSec + (i + 1) * per })),
+    approximate: true,
+  };
+}
+
+/** Traduz qualquer falha da transcrição para português acionável. O erro
+ *  original NUNCA vai para a tela — quem chama registra no log do app. */
+export function friendlyTranscribeError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  if (msg === '__CANCEL__') return msg;
+  const m = msg.toLowerCase();
+  if (/failed to fetch|network|load failed|err_internet|err_network|http \d|download/.test(m)) {
+    return 'Não consegui baixar o modelo de transcrição. Confira a conexão e tente de novo — depois do primeiro download ele fica guardado no navegador.';
+  }
+  if (/out of memory|oom|allocation|memory/.test(m)) {
+    return 'Faltou memória para transcrever. Feche outras abas/apps pesados e tente o modelo Tiny, que é bem mais leve.';
+  }
+  if (/webgpu|gpu|adapter|device.*lost/.test(m)) {
+    return 'A placa de vídeo não deu conta da transcrição. Tente de novo (o app cai para CPU) ou use o modelo Tiny.';
+  }
+  if (/muito curto/.test(m)) return msg;
+  if (/cannot read properties|is not a function|undefined|null|reduce|chunks|timestamp/.test(m)) {
+    return 'O modelo tropeçou num trecho deste áudio. Tente de novo; se repetir, troque o modelo (Tiny ou Small) ou transcreva a partir do áudio original.';
+  }
+  if (/[\u00e0-\u00ff]/.test(m) && !/cannot|failed|error:/.test(m)) return msg; // já é português nosso
+  return 'A transcrição falhou neste áudio. Tente de novo; se repetir, troque o modelo (Tiny ou Small). O detalhe técnico ficou no registro do app.';
 }
 
 /** Mistura para mono e reamostra para 16 kHz via OfflineAudioContext (thread

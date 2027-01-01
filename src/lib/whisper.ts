@@ -8,6 +8,7 @@ import type { StereoData } from '@/lib/types';
 import type { TimedLyric } from '@/lib/lyrics';
 import {
   WHISPER_MODELS,
+  friendlyTranscribeError,
   planBoundaries,
   groupWordsIntoLines,
   toMono16k,
@@ -15,7 +16,7 @@ import {
 } from './whisper-core';
 
 // re-exportações: a UI e os testes continuam importando de '@/lib/whisper'
-export { WHISPER_MODELS, planBoundaries, groupWordsIntoLines } from './whisper-core';
+export { WHISPER_MODELS, planBoundaries, groupWordsIntoLines, friendlyTranscribeError } from './whisper-core';
 export type { WhisperModelKey } from './whisper-core';
 
 export interface WhisperOptions {
@@ -121,12 +122,13 @@ export async function transcribeStereo(src: StereoData, opts: WhisperOptions): P
           modelId: WHISPER_MODELS[opts.model].id,
         });
       } else if (m.type === 'error') {
-        finish(false, new Error(m.message || 'Falha na transcrição'));
+        finish(false, new Error(friendlyTranscribeError(m.message || 'Falha na transcrição')));
       }
     };
 
     const onError = (e: ErrorEvent) => {
-      finish(false, new Error(e.message || 'Falha no worker de transcrição'));
+      opts.onLog(`Erro original do worker de transcrição: ${(e.message || '').slice(0, 300)}`, 'error');
+      finish(false, new Error(friendlyTranscribeError(e.message || 'Falha no worker de transcrição')));
     };
 
     worker.addEventListener('message', onMessage);
