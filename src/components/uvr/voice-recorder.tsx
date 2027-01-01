@@ -5,7 +5,7 @@
 // Permissão só é pedida ao clicar em gravar; monitor desligado por padrão
 // (sem fone, ouvir a própria voz no alto-falante gera eco/realimentação).
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStudio } from '@/lib/studio-store';
 import type { FileItem, StereoData, VoiceTake } from '@/lib/types';
 import { fmtTime } from '@/lib/types';
@@ -17,6 +17,7 @@ import {
   micErrorName,
   micShouldFallback,
   renderVoiceProcessed,
+  takeLevel,
   VOICE_LATENCY_MAX_MS,
   VOICE_LATENCY_MIN_MS,
   VOICE_PRESETS,
@@ -242,6 +243,15 @@ export function VoiceRecorder(props: Props) {
       analyser.fftSize = 512;
       micSource.connect(capture);
       micSource.connect(analyser);
+      // O grafo de áudio só é puxado pelo destino: captura e medidor em beco
+      // sem saída recebem silêncio (take com duração certa e nenhuma voz, e
+      // medidor parado). O ganho zero liga os dois à saída sem tocar nada —
+      // sem eco e sem monitor. Regressão de 01/01: "saiu só o instrumental".
+      const silentSink = ctx.createGain();
+      silentSink.gain.value = 0;
+      capture.connect(silentSink);
+      analyser.connect(silentSink);
+      silentSink.connect(ctx.destination);
       // Monitor: desligado por padrão; ligado, só com fone (aviso na UI).
       if (mix.monitor) {
         const monitorGain = ctx.createGain();
@@ -364,6 +374,17 @@ export function VoiceRecorder(props: Props) {
       mono.set(part, at);
       at += part.length;
     }
+    // Checagem de nível: take silencioso não finge que gravou. Sem sinal, o
+    // problema é microfone errado/mudo ou captura sem áudio — avisa e não
+    // salva; voz muito baixa salva, mas com aviso.
+    const level = takeLevel({ left: mono });
+    if (level.silent) {
+      setError(
+        'A gravação captou silêncio — nenhum take foi salvo. Confira se o microfone certo está selecionado e sem mudo, fale perto dele vendo o medidor de nível se mexer e grave de novo.'
+      );
+      addLog(`Take descartado: silêncio capturado (pico ${level.peak.toFixed(4)}).`, 'warn');
+      return;
+    }
     const take: VoiceTake = {
       id: makeTakeId(),
       createdAt: Date.now(),
@@ -374,6 +395,12 @@ export function VoiceRecorder(props: Props) {
       data: { left: mono, right: mono.slice(), sampleRate: ctx.sampleRate },
     };
     addVoiceTake(file.id, take);
+    if (level.veryLow) {
+      setError(
+        'Take salvo, mas a voz ficou muito baixa. Aproxime o microfone, suba o ganho dele ou aumente “Volume da voz” antes de ouvir a mix.'
+      );
+      addLog(`Take salvo com voz muito baixa (pico ${level.peak.toFixed(3)}).`, 'warn');
+    }
   };
 
   const cancelRecording = () => {
@@ -424,6 +451,14 @@ export function VoiceRecorder(props: Props) {
     setPhase('preview');
     baseSrc.onended = () => stopPreview();
   };
+
+  // Nível de cada take salvo (p/ selo de silencioso/baixo na lista, sem
+  // recalcular a cada render dos sliders).
+  const takeLevels = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof takeLevel>>();
+    for (const t of takes) map.set(t.id, takeLevel(t.data));
+    return map;
+  }, [takes.map((t) => t.id).join(',')]);
 
   const recording = phase === 'recording' || phase === 'countdown';
   const takeMismatch =
@@ -636,6 +671,12 @@ export function VoiceRecorder(props: Props) {
                     · {fmtTime(take.durationSec)} a partir de {fmtTime(take.startSec)} ·{' '}
                     {new Date(take.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
                   </span>
+                  {takeLevels.get(take.id)?.silent && (
+                    <span className="font-bold text-[var(--warn)]"> · silencioso (sem voz capturada — grave de novo)</span>
+                  )}
+                  {takeLevels.get(take.id)?.veryLow && (
+                    <span className="font-bold text-[var(--warn)]"> · voz muito baixa</span>
+                  )}
                 </button>
                 <div className="min-w-2 flex-1" />
                 {phase === 'preview' && active ? (

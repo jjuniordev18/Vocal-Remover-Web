@@ -286,6 +286,43 @@ export function renderVoiceOnly(take: VoiceTake, settings: VoiceMixSettings): St
   return renderVoiceProcessed(take, settings, take.data.sampleRate);
 }
 
+/** Pico abaixo disso (−54 dB) é silêncio na prática: nada foi capturado. */
+export const VOICE_SILENT_PEAK = 0.002;
+/** Pico abaixo disso (−34 dB) é voz muito baixa: audível, mas pede aviso. */
+export const VOICE_LOW_PEAK = 0.02;
+
+export interface TakeLevel {
+  peak: number;
+  rms: number;
+  /** Silencioso/quase: microfone errado, mudo ou captura sem sinal. */
+  silent: boolean;
+  /** Audível, mas muito baixo — vale avisar antes de o usuário estranhar. */
+  veryLow: boolean;
+}
+
+/**
+ * Nível real do take gravado. Sem isso, um take silencioso (microfone errado
+ * ou captura sem sinal) parecia gravado e a prévia tocava só o instrumental,
+ * sem nenhuma explicação na tela.
+ */
+export function takeLevel(data: Pick<StereoData, 'left'>): TakeLevel {
+  let peak = 0;
+  let sumSq = 0;
+  const samples = data.left;
+  for (let i = 0; i < samples.length; i++) {
+    const a = Math.abs(samples[i]);
+    if (a > peak) peak = a;
+    sumSq += samples[i] * samples[i];
+  }
+  const rms = samples.length ? Math.sqrt(sumSq / samples.length) : 0;
+  return {
+    peak,
+    rms,
+    silent: peak < VOICE_SILENT_PEAK,
+    veryLow: peak >= VOICE_SILENT_PEAK && peak < VOICE_LOW_PEAK,
+  };
+}
+
 /** Tamanho aproximado do take salvo (PCM 16 bits stereo, como no IndexedDB). */
 export function voiceTakeBytes(take: Pick<VoiceTake, 'data'>): number {
   return (take.data.left.length + take.data.right.length) * 2;

@@ -10,6 +10,7 @@ import {
   mixVoiceOverBase,
   parseVoiceMix,
   renderVoiceOnly,
+  takeLevel,
   takePlacementSec,
 } from '../src/lib/voice-recording';
 import type { StereoData, VoiceTake } from '../src/lib/types';
@@ -117,6 +118,31 @@ const take48: VoiceTake = {
 };
 const mixed48 = mixVoiceOverBase(base, take48, seco);
 check('take 48k mixa na base 44,1k', Math.max(...mixed48.left.slice(sr, sr*2)) > 0.35 && mixed48.sampleRate === sr);
+
+// --- nível do take: silencioso não finge que gravou (regressão 01/01:
+// prévia e download só com instrumental — voz se perdia antes da bifurcação)
+const silentTake = takeLevel({ left: new Float32Array(sr) });
+check('take zerado é silencioso', silentTake.silent && silentTake.peak === 0 && !silentTake.veryLow);
+const noiseTake = takeLevel({ left: Float32Array.from({ length: sr }, () => 0.0005) });
+check('ruído de fundo quase zero é silencioso', noiseTake.silent);
+const lowTake = takeLevel({ left: Float32Array.from({ length: sr }, (_, i) => 0.01 * Math.sin(i / 10)) });
+check('voz muito baixa é detectada sem ser silêncio', lowTake.veryLow && !lowTake.silent);
+const normalTake = takeLevel(take.data);
+check('voz normal não é silenciosa nem baixa', !normalTake.silent && !normalTake.veryLow && normalTake.peak > 0.35);
+check('take vazio é silencioso', takeLevel({ left: new Float32Array(0) }).silent);
+
+// mixagem com take silencioso = só a base (o sintoma relatado); com voz, soma
+const silentVoiceTake: VoiceTake = { ...take, data: { left: new Float32Array(sr), right: new Float32Array(sr), sampleRate: sr } };
+const mixedSilent = mixVoiceOverBase(base, silentVoiceTake, seco);
+check('take silencioso mixa só o instrumental', near(Math.max(...mixedSilent.left.slice(sr, sr * 2)), 0.1, 1e-6));
+
+// regressão do grafo de captura: captura e medidor precisam de caminho até
+// a saída (ganho zero), senão o navegador não puxa as amostras do microfone
+// e o take nasce silencioso com a duração certa.
+const recorderSrc = readFileSync(join(import.meta.dir, '..', 'src/components/uvr/voice-recorder.tsx'), 'utf8');
+check('captura ligada à saída por ganho zero', recorderSrc.includes('capture.connect(silentSink)') && recorderSrc.includes('silentSink.gain.value = 0') && recorderSrc.includes('silentSink.connect(ctx.destination)'));
+check('medidor de nível ligado à saída por ganho zero', recorderSrc.includes('analyser.connect(silentSink)'));
+check('take silencioso avisa e não salva', recorderSrc.includes('level.silent') && recorderSrc.includes('captou silêncio'));
 
 console.log(`test-voice-recording: ${passed} passaram, ${failed} falharam`);
 if (failed) process.exit(1);
