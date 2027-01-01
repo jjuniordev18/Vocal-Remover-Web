@@ -15,6 +15,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Progress } from '@/components/ui/progress';
 import { pickOutDir } from '@/lib/save';
 import { INPUT_ACCEPT_ATTR } from '@/lib/audio/input-formats';
+import { lightModeSuggestion } from '@/lib/light-mode';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Hint } from './hint';
@@ -102,6 +103,17 @@ export function ControlPanel({
   const rawSetSettings = s.setSettings;
   const inputRef = useRef<HTMLInputElement>(null);
   const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
+  // Sugestão de modo leve por sinais do dispositivo — só aviso, nunca força;
+  // a preferência salva do usuário sempre vence.
+  const lightSuggestion =
+    typeof navigator === 'undefined'
+      ? null
+      : lightModeSuggestion({
+          hasWebGpu,
+          deviceMemoryGb: (navigator as { deviceMemory?: number }).deviceMemory,
+          hardwareConcurrency: navigator.hardwareConcurrency,
+          isMobile: /Android|iPhone|iPad|iPod/i.test(navigator.userAgent),
+        });
   const modelBadge =
     s.model.status === 'pronto' ? 'Pronto ✓' : s.model.status === 'baixando' ? `${s.model.pct}%` : `Baixar (~164 MB)`;
 
@@ -293,6 +305,13 @@ export function ControlPanel({
             </div>
 
             <CheckRow id="gpu" label="GPU Conversion (WebGPU)" checked={s.settings.gpu && hasWebGpu} onChange={(v) => applySettings({ gpu: v })} disabled={!hasWebGpu} hint={hasWebGpu ? 'Usa a GPU via WebGPU — muito mais rápido' : 'Este navegador não suporta WebGPU — usando WASM (CPU)'} />
+
+            <CheckRow id="light-mode" label="Modo leve (GPU integrada/celular)" checked={s.settings.lightMode} onChange={(v) => applySettings({ lightMode: v })} hint="Blocos menores, sem passes extras (shifts/ensemble) e com respiro entre blocos: página responsiva, menos memória e tempo restante na tela. A GPU continua trabalhando forte em cada bloco e o refinamento dos passes extras sai — em troca, nada trava." />
+            {!s.settings.lightMode && lightSuggestion && (
+              <p className="rounded-md border border-[var(--line-accent)] bg-[var(--bg-elev2)] px-3 py-2 text-[12px] leading-snug text-[var(--text-4)]">
+                {lightSuggestion}
+              </p>
+            )}
 
             <div>
               <div className="mb-1 flex items-center justify-between text-[12px] text-[var(--text-4)]">

@@ -20,6 +20,7 @@ import {
 import { dspKaraoke, dspSeparateAsync, dspSeparateLegacyAsync, dspExtendedStemsAsync } from '@/lib/audio/dsp';
 import { postProcessAsync, sumInstrumental } from '@/lib/postprocess';
 import { separateDemucs } from '@/lib/inference/demucs';
+import { resolveRunParams } from '@/lib/light-mode';
 import { getCachedModel, downloadModel } from '@/lib/inference/model-cache';
 import type { LyricDoc } from '@/lib/lyrics';
 import { loadLyricsFromLocal, saveLyricsToLocal } from '@/lib/lyrics';
@@ -1016,12 +1017,26 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
       }
     }
   } else {
-    const runOpts = {
-      modelBuffer: await getCachedModel(),
-      useGpu: settings.gpu && typeof navigator !== 'undefined' && 'gpu' in navigator,
+    // Modo leve resolve blocos menores, sem shifts/ensemble e com respiro
+    // entre blocos (src/lib/light-mode.ts); desligado = parâmetros de sempre.
+    const run = resolveRunParams({
+      lightMode: settings.lightMode,
       chunkSeconds: chunkSecondsFromSegment(settings.segmentSize),
       overlapFrac: settings.overlapPct / 100,
       shifts: settings.shifts,
+      ensemble: settings.ensemble,
+    });
+    if (settings.lightMode) {
+      get().addLog('Modo leve ativo: blocos menores, sem passes extras/ensemble, respiro entre blocos.');
+    }
+    const runOpts = {
+      modelBuffer: await getCachedModel(),
+      useGpu: settings.gpu && typeof navigator !== 'undefined' && 'gpu' in navigator,
+      chunkSeconds: run.chunkSeconds,
+      overlapFrac: run.overlapFrac,
+      shifts: run.shifts,
+      yieldMs: run.yieldMs,
+      singleThread: run.singleThread,
       onProgress,
       onLog,
       shouldStop,
@@ -1032,7 +1047,7 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
     stems = { vocals: first.vocals, drums: first.drums, bass: first.bass, other: first.other };
     available = ['original', 'vocals', 'drums', 'bass', 'other'];
 
-    if (settings.ensemble) {
+    if (run.ensemble) {
       get().addLog('Ensemble: 2ª passada com janelamento diferente…');
       const second = await separateDemucs(src, {
         ...runOpts,

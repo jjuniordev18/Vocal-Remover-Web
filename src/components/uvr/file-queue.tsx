@@ -239,7 +239,7 @@ export function FileQueue() {
                     {f.status === 'processando' ? (
                       <>
                         {f.statusText} {f.progress > 0 && f.progress < 1 ? `— ${Math.round(f.progress * 100)}%` : ''}
-                        {f.etaSec != null && f.progress > 0.02 ? ` · restam ~${fmtTime(f.etaSec)}` : ''}
+                        {f.etaSec != null && f.progress > 0 ? ` · restam ~${fmtTime(f.etaSec)}` : ''}
                       </>
                     ) : f.status === 'erro' ? (
                       <span className="text-[var(--danger)]">{f.error}</span>

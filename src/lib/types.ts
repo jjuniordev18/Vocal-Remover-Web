@@ -54,6 +54,9 @@ export interface FileItem {
 export interface Settings {
   engine: 'ia' | 'dsp';
   gpu: boolean;
+  /** Modo leve (GPU integrada/celular): blocos menores, sem shifts/ensemble
+   *  na execução, respiro entre blocos — ver src/lib/light-mode.ts. */
+  lightMode: boolean;
   segmentSize: number; // 32..772
   overlapPct: number; // 2..50 (% do chunk usado como crossfade)
   shifts: number; // 0..3
@@ -80,6 +83,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   engine: 'ia', // padrão: motor de IA (HTDemucs); preferência salva do usuário vence no merge do persist
   gpu: true,
+  lightMode: false, // padrão desligado; a UI sugere em dispositivo fraco, sem forçar
   segmentSize: 256,
   overlapPct: 8,
   shifts: 0,
@@ -108,7 +112,9 @@ export const DEFAULT_SETTINGS: Settings = {
  *    intensidade muda (karaokeCachedAt) — reprocessar a separação inteira a
  *    cada tick do slider era desperdício.
  *  - 'gpu': só troca o execution provider (WebGPU × WASM), não o resultado;
- *    vale a partir do próximo processamento manual. */
+ *    vale a partir do próximo processamento manual.
+ *  - 'lightMode': idem — muda como executa (blocos/passes), vale no próximo
+ *    processamento manual, sem reprocessar sozinho o que já está pronto. */
 export const SEPARATION_KEYS: ReadonlyArray<keyof Settings> = [
   'engine', 'segmentSize', 'overlapPct', 'shifts', 'sampleMode',
   'onlyVocals', 'onlyInstrumental', 'fourStems', 'karaoke',

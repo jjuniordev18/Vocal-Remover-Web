@@ -9,6 +9,10 @@ export interface DemucsRunOptions {
   /** crossfade entre chunks, fração 0..0.5 (derivada do Overlap) */
   overlapFrac: number;
   shifts: number;
+  /** pausa entre blocos (modo leve); 0/ausente = só um frame para a UI */
+  yieldMs?: number;
+  /** sessão ONNX com 1 thread intra/inter-op (modo leve) */
+  singleThread?: boolean;
   onProgress: (pct: number, statusText: string, etaSec: number | null) => void;
   onLog: (msg: string) => void;
   shouldStop: () => 'cancel' | 'pause' | null;
@@ -19,8 +23,8 @@ type Stems = Record<StemKey, StereoData>;
 let processorSingleton: DemucsProcessor | null = null;
 let loadedKey = '';
 
-async function ensureSession(modelBuffer: ArrayBuffer, useGpu: boolean, onLog: (m: string) => void) {
-  const key = `${modelBuffer.byteLength}:${useGpu}`;
+async function ensureSession(modelBuffer: ArrayBuffer, useGpu: boolean, singleThread: boolean, onLog: (m: string) => void) {
+  const key = `${modelBuffer.byteLength}:${useGpu}:${singleThread}`;
   if (processorSingleton && loadedKey === key) return processorSingleton;
 
   const ort = await import('onnxruntime-web/webgpu');
@@ -40,6 +44,9 @@ async function ensureSession(modelBuffer: ArrayBuffer, useGpu: boolean, onLog: (
       executionProviders: [...eps],
       enableCpuMemArena: false,
       graphOptimizationLevel: 'basic',
+      // Modo leve: 1 thread evita contenção de CPU com a UI em GPU integrada/
+      // celular (o WASM já roda single-thread sem crossOriginIsolation).
+      ...(singleThread ? { intraOpNumThreads: 1, interOpNumThreads: 1 } : {}),
     },
     onLog: (phase: string, msg: string) => onLog(`[${phase}] ${msg}`),
   });
@@ -59,7 +66,7 @@ export async function separateDemucs(
   opts: DemucsRunOptions
 ): Promise<Stems> {
   const { sampleRate: fs } = src;
-  const processor = await ensureSession(opts.modelBuffer!, opts.useGpu, opts.onLog);
+  const processor = await ensureSession(opts.modelBuffer!, opts.useGpu, opts.singleThread === true, opts.onLog);
   // o buffer bruto do modelo (172 MB) pode ser liberado: os pesos já vivem no heap WASM
   opts.modelBuffer = null;
 
@@ -132,8 +139,9 @@ export async function separateDemucs(
         `Inferência IA — segmento ${done}/${totalChunks}${pass > 0 ? ` (passo ${pass + 1}/${passes})` : ''}`,
         eta
       );
-      // Devolve um frame para a UI respirar
-      await new Promise((r) => setTimeout(r, 0));
+      // Devolve um frame para a UI respirar; no modo leve, um respiro maior
+      // entre blocos para a interface e o sistema não ficarem no talo.
+      await new Promise((r) => setTimeout(r, opts.yieldMs ?? 0));
     }
   }
 
