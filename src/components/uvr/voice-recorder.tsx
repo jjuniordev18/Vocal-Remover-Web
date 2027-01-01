@@ -12,7 +12,10 @@ import { fmtTime } from '@/lib/types';
 import {
   clampVoiceMix,
   DEFAULT_VOICE_MIX,
+  micConstraints,
   micErrorMessage,
+  micErrorName,
+  micShouldFallback,
   renderVoiceProcessed,
   VOICE_LATENCY_MAX_MS,
   VOICE_LATENCY_MIN_MS,
@@ -180,18 +183,27 @@ export function VoiceRecorder(props: Props) {
 
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-          echoCancellation: true,
-          noiseSuppression: false,
-          autoGainControl: false,
-        },
-      });
+      // Preferências (ideal), nunca exigências — ver micConstraints.
+      stream = await navigator.mediaDevices.getUserMedia(micConstraints(deviceId));
     } catch (err) {
-      setError(micErrorMessage(err));
-      addLog(`Microfone: ${micErrorMessage(err)}`, 'warn');
-      return;
+      // Falha de constraint/dispositivo: tenta o pedido mais simples antes
+      // de desistir. Permissão negada não entra aqui (repetiria a negativa).
+      if (!micShouldFallback(err)) {
+        setError(micErrorMessage(err));
+        addLog(`Microfone (${micErrorName(err) || 'erro desconhecido'}): ${micErrorMessage(err)}`, 'warn');
+        return;
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        addLog('Microfone aberto com o pedido simples (o dispositivo não atendeu às preferências).', 'warn');
+      } catch (fallbackErr) {
+        setError(micErrorMessage(fallbackErr));
+        addLog(
+          `Microfone (${micErrorName(err) || '?'} → ${micErrorName(fallbackErr) || 'erro desconhecido'}): ${micErrorMessage(fallbackErr)}`,
+          'warn'
+        );
+        return;
+      }
     }
     void refreshDevices();
 

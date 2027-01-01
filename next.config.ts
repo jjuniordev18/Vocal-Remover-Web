@@ -44,10 +44,12 @@ const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "X-Frame-Options", value: "DENY" },
-  // O app não usa câmera, microfone nem geolocalização — tudo desligado.
+  // Câmera, geolocalização, pagamento e USB desligados. O microfone é
+  // liberado SÓ para o próprio site (Fase 3, gravar a voz): a lista vazia
+  // anterior bloqueava até a própria página, sem pedir permissão.
   {
     key: "Permissions-Policy",
-    value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    value: "camera=(), microphone=(self), geolocation=(), payment=(), usb=()",
   },
 ];
 

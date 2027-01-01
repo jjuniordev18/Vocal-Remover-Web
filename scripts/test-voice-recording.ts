@@ -3,13 +3,18 @@
 import {
   clampVoiceMix,
   DEFAULT_VOICE_MIX,
+  micConstraints,
   micErrorMessage,
+  micErrorName,
+  micShouldFallback,
   mixVoiceOverBase,
   parseVoiceMix,
   renderVoiceOnly,
   takePlacementSec,
 } from '../src/lib/voice-recording';
 import type { StereoData, VoiceTake } from '../src/lib/types';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 let passed = 0;
 let failed = 0;
@@ -33,6 +38,27 @@ check('permissão negada explica como liberar', micErrorMessage({ name: 'NotAllo
 check('sem dispositivo explica conectar', micErrorMessage({ name: 'NotFoundError' }).includes('Nenhum microfone encontrado'));
 check('microfone ocupado explica fechar outro app', micErrorMessage({ name: 'NotReadableError' }).includes('ocupado'));
 check('erro desconhecido não vaza código cru', !micErrorMessage(new Error('boom')).includes('boom'));
+check('constraint não atendida tem mensagem própria', micErrorMessage({ name: 'OverconstrainedError' }).includes('não atende'));
+check('bloqueio de segurança tem mensagem própria', micErrorMessage({ name: 'SecurityError' }).includes('segurança'));
+check('nome original do erro p/ log', micErrorName({ name: 'NotAllowedError' }) === 'NotAllowedError' && micErrorName(null) === '');
+
+// --- constraints tolerantes: ideal, nunca exact (booleano puro = exact)
+const cons = micConstraints('mic-antigo').audio as Record<string, unknown>;
+check('deviceId salvo é preferência, não exigência', JSON.stringify(cons.deviceId) === JSON.stringify({ ideal: 'mic-antigo' }));
+check('echoCancellation é preferência', JSON.stringify(cons.echoCancellation) === JSON.stringify({ ideal: true }));
+check('noiseSuppression/autoGainControl são preferência',
+  JSON.stringify(cons.noiseSuppression) === JSON.stringify({ ideal: false }) &&
+  JSON.stringify(cons.autoGainControl) === JSON.stringify({ ideal: false }));
+check('sem deviceId, sem constraint de dispositivo', !('deviceId' in (micConstraints().audio as Record<string, unknown>)));
+check('fallback só p/ constraint/dispositivo',
+  micShouldFallback({ name: 'OverconstrainedError' }) && micShouldFallback({ name: 'NotFoundError' }) &&
+  !micShouldFallback({ name: 'NotAllowedError' }) && !micShouldFallback({ name: 'NotReadableError' }));
+
+// --- regressão 01/01: Permissions-Policy microphone=() bloqueava a própria
+// página sem o navegador pedir permissão (NotAllowedError em todo navegador).
+const nextConfig = readFileSync(join(import.meta.dir, '..', 'next.config.ts'), 'utf8');
+check('Permissions-Policy libera microfone p/ o próprio site', nextConfig.includes('microphone=(self)'));
+check('Permissions-Policy não bloqueia o microfone', !nextConfig.includes('microphone=()'));
 
 // --- alinhamento: início musical no andamento do take + latência manual
 check('placement tempo 1 sem latência', near(takePlacementSec({ startSec: 10, tempoRate: 1 }, 0), 10));

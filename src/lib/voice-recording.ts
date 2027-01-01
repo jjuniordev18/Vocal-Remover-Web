@@ -57,22 +57,58 @@ export function parseVoiceMix(value: unknown): VoiceMixSettings | null {
   return clampVoiceMix(value as Partial<VoiceMixSettings>);
 }
 
+/** Nome original do erro do getUserMedia (p/ log de diagnóstico). */
+export function micErrorName(err: unknown): string {
+  return err && typeof err === 'object' && 'name' in err
+    ? String((err as { name?: unknown }).name ?? '')
+    : '';
+}
+
 /**
- * Mensagem clara em português para falhas de microfone. Recebe o `name` do
- * DOMException (ou qualquer erro) e devolve o que fazer — nunca um código cru.
+ * Constraints do microfone: tudo como preferência (`ideal`), nunca exigência.
+ * Booleano puro em ConstrainBoolean equivale a `exact` e derruba dispositivos
+ * que não suportam o recurso (interface de áudio, microfone virtual) com
+ * OverconstrainedError. O deviceId escolhido também é só preferência: se o
+ * microfone antigo sumiu, o navegador entrega outro em vez de falhar.
+ */
+export function micConstraints(deviceId?: string): MediaStreamConstraints {
+  return {
+    audio: {
+      ...(deviceId ? { deviceId: { ideal: deviceId } } : {}),
+      echoCancellation: { ideal: true },
+      noiseSuppression: { ideal: false },
+      autoGainControl: { ideal: false },
+    },
+  };
+}
+
+/**
+ * Vale tentar de novo com o pedido mais simples possível ({ audio: true })?
+ * Só quando a falha pode ser das constraints/dispositivo escolhido — nunca
+ * em permissão negada, que repetiria a mesma negativa.
+ */
+export function micShouldFallback(err: unknown): boolean {
+  const name = micErrorName(err);
+  return name === 'OverconstrainedError' || name === 'NotFoundError' || name === 'DevicesNotFoundError';
+}
+
+/**
+ * Mensagem clara em português para falhas de microfone, distinta por causa.
+ * Recebe o erro do getUserMedia e devolve o que fazer — nunca um código cru
+ * (o nome original vai para o log do app, via micErrorName).
  */
 export function micErrorMessage(err: unknown): string {
-  const name =
-    err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name ?? '') : '';
-  switch (name) {
+  switch (micErrorName(err)) {
     case 'NotAllowedError':
     case 'PermissionDeniedError':
-    case 'SecurityError':
       return 'Permissão do microfone negada. Clique no cadeado/ícone de microfone na barra do navegador, permita o microfone para este site e tente de novo.';
+    case 'SecurityError':
+      return 'O navegador bloqueou o microfone por segurança (página fora de HTTPS/localhost ou política do site). Abra o app em HTTPS ou localhost e tente de novo.';
     case 'NotFoundError':
     case 'DevicesNotFoundError':
+      return 'Nenhum microfone encontrado. Conecte um microfone ou fone com microfone, confira o dispositivo de entrada padrão do sistema e tente de novo.';
     case 'OverconstrainedError':
-      return 'Nenhum microfone encontrado. Conecte um microfone ou fone com microfone e tente de novo.';
+      return 'O microfone selecionado não atende ao pedido de gravação. Escolha “Microfone padrão” ou outro microfone e tente de novo.';
     case 'NotReadableError':
     case 'TrackStartError':
     case 'AbortError':
