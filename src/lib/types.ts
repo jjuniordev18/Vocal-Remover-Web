@@ -78,13 +78,13 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  engine: 'dsp',
+  engine: 'ia', // padrão: motor de IA (HTDemucs); preferência salva do usuário vence no merge do persist
   gpu: true,
   segmentSize: 256,
   overlapPct: 8,
   shifts: 0,
   sampleMode: false,
-  autoProcess: true,
+  autoProcess: false, // padrão desmarcado: usuário monta a fila e clica em processar
   onlyVocals: false,
   onlyInstrumental: false,
   fourStems: true,

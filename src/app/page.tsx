@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStudio, APP_BUILD } from '@/lib/studio-store';
 import { installErrorTrap } from '@/lib/error-trap';
 import { LandingHero } from '@/components/uvr/landing-hero';
-import { ControlPanel } from '@/components/uvr/control-panel';
+import { ControlPanel, ProcessPanel } from '@/components/uvr/control-panel';
 import { FileQueue } from '@/components/uvr/file-queue';
 import { PlayerPanel, LogView } from '@/components/uvr/player-panel';
 import { DownloadsModal } from '@/components/uvr/downloads-modal';
@@ -99,6 +99,9 @@ export default function Home() {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
+  // Preset ativo compartilhado: mudar formato/ensemble (junto da fila)
+  // também devolve o seletor de presets a “Personalizado”.
+  const [presetId, setPresetId] = useState('custom');
   const dragCount = useRef(0);
   useReveal();
 
@@ -206,12 +209,14 @@ export default function Home() {
           <div className="grid gap-4 lg:grid-cols-[360px_1fr]">
             {/* coluna esquerda: controles */}
             <div className="min-w-0">
-              <ControlPanel onOpenDownloads={() => setDownloadsOpen(true)} />
+              <ControlPanel onOpenDownloads={() => setDownloadsOpen(true)} presetId={presetId} setPresetId={setPresetId} />
             </div>
 
             {/* coluna direita: fila + player */}
             <div className="min-w-0 space-y-4">
               <FileQueue />
+              {/* formato/ensemble/processar junto da música — sem rolar até o fim */}
+              <ProcessPanel setPresetId={setPresetId} />
               <PlayerPanel />
               <StudioTips />
             </div>

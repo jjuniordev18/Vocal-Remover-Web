@@ -23,8 +23,8 @@ const SECTIONS: { id: string; label: string; icon: React.ComponentType<{ classNa
     intro: 'Do arquivo ao stem pronto em menos de um minuto (motor DSP) — sem instalar nada.',
     steps: [
       { title: '1 · Adicione a música', text: 'Arraste um MP3, WAV, FLAC, OGG, M4A ou um vídeo MP4/MOV para qualquer área da janela (do vídeo, só o áudio é extraído), ou clique em “Selecionar Entrada”. Você também pode gerar um tom de demonstração se não tiver um arquivo à mão.' },
-      { title: '2 · Escolha o método', text: '“Rápido — DSP” separa em segundos, sem download nenhum. “IA — Demucs HTDemucs” tem qualidade máxima e baixa o modelo uma única vez (~164 MB, fica em cache no navegador).' },
-      { title: '3 · Processe', text: 'Clique em “Iniciar Processamento”. Com “Processar automaticamente” ativo (padrão), a separação começa sozinha ao soltar o arquivo — e refaz quando você muda um ajuste.' },
+      { title: '2 · Escolha o método', text: 'O padrão já é “IA — Demucs HTDemucs”, de qualidade máxima (baixa o modelo uma única vez, ~164 MB, e fica em cache no navegador). “Rápido — DSP” separa em segundos, sem download nenhum.' },
+      { title: '3 · Processe', text: 'Confira o formato de saída logo abaixo da fila e clique em “Iniciar Processamento”. Se preferir, ative “Processar automaticamente” para a separação começar sozinha ao soltar o arquivo.' },
       { title: '4 · Ouça e baixe', text: 'No player, alterne entre Original, Vozes e Instrumental em tempo real, mixe os stems e exporte em WAV 16 bits ou MP3.' },
       { icon: Lightbulb, title: 'Dica: Modo Amostra', text: 'Ative “Modo Amostra” para processar só os primeiros 30 segundos — perfeito para testar configurações antes de rodar a música inteira.', tone: 'tip' },
     ],

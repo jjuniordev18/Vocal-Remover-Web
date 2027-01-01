@@ -89,7 +89,15 @@ function CheckRow({
   );
 }
 
-export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void }) {
+export function ControlPanel({
+  onOpenDownloads,
+  presetId,
+  setPresetId,
+}: {
+  onOpenDownloads: () => void;
+  presetId: string;
+  setPresetId: (id: string) => void;
+}) {
   const s = useStudio();
   const rawSetSettings = s.setSettings;
   const inputRef = useRef<HTMLInputElement>(null);
@@ -99,7 +107,6 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
 
   // ---------------- Presets ----------------
   const [customPresets, setCustomPresets] = useState<Preset[]>([]);
-  const [presetId, setPresetId] = useState('custom');
   const [savePresetOpen, setSavePresetOpen] = useState(false);
   const [presetName, setPresetName] = useState('');
 
@@ -165,9 +172,6 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
     if (!list) return;
     void s.addFiles(Array.from(list));
   };
-
-  const processing = s.isProcessing;
-  const anyQueued = s.files.some((f) => f.status === 'fila' || f.status === 'pausado');
 
   return (
     <div className="space-y-3">
@@ -370,6 +374,61 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
         </div>
       </Group>
 
+      {/* SALVAR PRESET */}
+      <Dialog open={savePresetOpen} onOpenChange={setSavePresetOpen}>
+        <DialogContent className="max-w-sm border-[var(--line-accent)] bg-[var(--bg-elev)] text-[var(--text-1)]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-[15px]">
+              <BookmarkPlus className="size-4 text-[var(--accent)]" /> Salvar preset
+            </DialogTitle>
+            <DialogDescription className="text-[12.5px] text-[var(--text-4)]">
+              Guarda os ajustes atuais do estúdio para reaplicar com um clique.
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            autoFocus
+            value={presetName}
+            onChange={(e) => setPresetName(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && savePreset()}
+            placeholder="Nome do preset (ex.: Meu flow)"
+            maxLength={32}
+            className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-1)]"
+          />
+          <DialogFooter className="gap-2">
+            <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-transparent text-[12px] text-[var(--text-3)] hover:bg-[var(--bg-hover)]" onClick={() => setSavePresetOpen(false)}>
+              Cancelar
+            </Button>
+            <Button className="h-9 bg-[var(--accent)] text-[12px] font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]" onClick={savePreset} disabled={!presetName.trim()}>
+              Salvar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+/**
+ * Formato de saída, ensemble e botão de processar — junto da fila de
+ * arquivos (coluna da música), para não precisar rolar até o fim da página.
+ * Fluxo: arquivo (fila) → opções → processar.
+ */
+export function ProcessPanel({ setPresetId }: { setPresetId: (id: string) => void }) {
+  const s = useStudio();
+  const rawSetSettings = s.setSettings;
+  const applySettings = useCallback(
+    (patch: Partial<Settings>) => {
+      rawSetSettings(patch);
+      setPresetId('custom');
+    },
+    [rawSetSettings, setPresetId]
+  );
+  const processing = s.isProcessing;
+  const anyQueued = s.files.some((f) => f.status === 'fila' || f.status === 'pausado');
+
+  return (
+    <div className="space-y-3">
+      <div className="grid items-start gap-3 sm:grid-cols-2">
       {/* FORMATO */}
       <Group title="Formato de Saída" icon={AudioLines}>
         <RadioGroup value={s.settings.format} onValueChange={(v) => applySettings({ format: v as 'wav' | 'mp3' })} className="flex gap-4">
@@ -413,6 +472,7 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
           </div>
         </CollapsibleContent>
       </Collapsible>
+      </div>
 
       {/* AÇÃO */}
       <div className="space-y-2 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)] p-3">
@@ -446,37 +506,6 @@ export function ControlPanel({ onOpenDownloads }: { onOpenDownloads: () => void 
           <Progress value={Math.round((s.files.find((f) => f.status === 'processando')?.progress ?? 0) * 100)} className="h-1.5 bg-[var(--bg-elev2)] [&>div]:bg-[var(--accent)]" />
         )}
       </div>
-
-      {/* SALVAR PRESET */}
-      <Dialog open={savePresetOpen} onOpenChange={setSavePresetOpen}>
-        <DialogContent className="max-w-sm border-[var(--line-accent)] bg-[var(--bg-elev)] text-[var(--text-1)]">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-[15px]">
-              <BookmarkPlus className="size-4 text-[var(--accent)]" /> Salvar preset
-            </DialogTitle>
-            <DialogDescription className="text-[12.5px] text-[var(--text-4)]">
-              Guarda os ajustes atuais do estúdio para reaplicar com um clique.
-            </DialogDescription>
-          </DialogHeader>
-          <Input
-            autoFocus
-            value={presetName}
-            onChange={(e) => setPresetName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && savePreset()}
-            placeholder="Nome do preset (ex.: Meu flow)"
-            maxLength={32}
-            className="h-9 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[13px] text-[var(--text-1)]"
-          />
-          <DialogFooter className="gap-2">
-            <Button variant="outline" className="h-9 border-[var(--line-accent)] bg-transparent text-[12px] text-[var(--text-3)] hover:bg-[var(--bg-hover)]" onClick={() => setSavePresetOpen(false)}>
-              Cancelar
-            </Button>
-            <Button className="h-9 bg-[var(--accent)] text-[12px] font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]" onClick={savePreset} disabled={!presetName.trim()}>
-              Salvar
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
