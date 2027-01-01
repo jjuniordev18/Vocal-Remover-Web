@@ -3,7 +3,13 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { FileItem, Settings, StereoData, VariantKey } from '@/lib/types';
-import { DEFAULT_SETTINGS, SEPARATION_KEYS } from '@/lib/types';
+import {
+  DEFAULT_SETTINGS,
+  SEPARATION_KEYS,
+  MAX_FILE_BYTES,
+  MAX_DURATION_SEC,
+  MAX_FILES_PER_BATCH,
+} from '@/lib/types';
 import { decodeToStereo44k, generateDemoBuffers, buffersToWavFile } from '@/lib/audio/decode';
 import { dspKaraoke, dspSeparateAsync, dspSeparateLegacyAsync, dspExtendedStemsAsync } from '@/lib/audio/dsp';
 import { postProcessAsync, sumInstrumental } from '@/lib/postprocess';
@@ -246,7 +252,30 @@ export const useStudio = create<StudioState>()(
   selectFile: (id) => set({ selectedFileId: id }),
 
   addFiles: async (files) => {
-    for (const f of files) {
+    // Limites de entrada (valem para seletor E arrastar-e-soltar, que não
+    // respeita o `accept` do input): tudo é decodificado inteiro na RAM,
+    // então arquivo gigante / lote enorme matava a aba sem aviso.
+    const AUDIO_EXT = /\.(mp3|wav|flac|ogg|oga|m4a|aac|opus|webm)$/i;
+    let batch = files;
+    if (batch.length > MAX_FILES_PER_BATCH) {
+      const msg = `Limite de ${MAX_FILES_PER_BATCH} arquivos por vez — ${batch.length - MAX_FILES_PER_BATCH} ficaram de fora. Adicione o restante depois.`;
+      get().addLog(msg, 'warn');
+      toast({ title: 'Arquivos demais de uma vez', description: msg, variant: 'destructive' });
+      batch = batch.slice(0, MAX_FILES_PER_BATCH);
+    }
+    for (const f of batch) {
+      if (!AUDIO_EXT.test(f.name) && !f.type.startsWith('audio/')) {
+        const msg = `"${f.name}" não é um arquivo de áudio suportado (MP3, WAV, FLAC, OGG, M4A ou AAC) e foi ignorado.`;
+        get().addLog(msg, 'warn');
+        toast({ title: 'Arquivo ignorado', description: msg, variant: 'destructive' });
+        continue;
+      }
+      if (f.size > MAX_FILE_BYTES) {
+        const msg = `"${f.name}" tem ${(f.size / 1048576).toFixed(0)} MB — o limite é ${MAX_FILE_BYTES / 1048576} MB por arquivo (tudo é processado na memória do navegador). Comprima ou corte o arquivo e tente de novo.`;
+        get().addLog(msg, 'error');
+        toast({ title: 'Arquivo grande demais', description: msg, variant: 'destructive' });
+        continue;
+      }
       const id = makeId();
       const item: FileItem = {
         id,
@@ -266,6 +295,16 @@ export const useStudio = create<StudioState>()(
         const buf = await f.arrayBuffer();
         const decoded = await decodeToStereo44k(buf, f.name);
         const dur = decoded.durationSec;
+        if (dur > MAX_DURATION_SEC) {
+          set((s) => ({
+            files: s.files.filter((it) => it.id !== id),
+            selectedFileId: s.selectedFileId === id ? null : s.selectedFileId,
+          }));
+          const msg = `"${f.name}" tem ${(dur / 60).toFixed(1)} min — o limite é ${MAX_DURATION_SEC / 60} min por arquivo (tudo é processado na memória do navegador). Corte o áudio e tente de novo.`;
+          get().addLog(msg, 'error');
+          toast({ title: 'Áudio longo demais', description: msg, variant: 'destructive' });
+          continue;
+        }
         set((s) => ({
           files: s.files.map((it) =>
             it.id === id
@@ -428,15 +467,32 @@ export const useStudio = create<StudioState>()(
     const file = get().files.find((f) => f.id === fileId);
     if (!file) return null;
     if (key === 'original') return file.original;
-    if (file.variants[key]) return file.variants[key]!;
+    // Karaokê materializado só vale para a intensidade em que foi gerado —
+    // intensidade nova (ou reprocesso, que limpa karaokeCachedAt) regenera.
+    if (key === 'karaoke' && file.variants.karaoke) {
+      const intensity = karaokeIntensity ?? get().settings.karaokeIntensity;
+      if (file.karaokeCachedAt === intensity) return file.variants.karaoke;
+    } else if (file.variants[key]) {
+      return file.variants[key]!;
+    }
     const fs = file.original.sampleRate;
+    // No Modo Amostra os stems têm 30 s e o original segue inteiro:
+    // derivações usam o original cortado no tamanho do stem.
+    const originalSlice = (n: number): StereoData =>
+      file.original.left.length === n
+        ? file.original
+        : {
+            left: file.original.left.slice(0, n),
+            right: file.original.right.slice(0, n),
+            sampleRate: fs,
+          };
 
     if (key === 'instrumental') {
       const parts: StereoData[] = [];
       if (file.variants.drums && file.variants.bass && file.variants.other) {
         parts.push(file.variants.drums, file.variants.bass, file.variants.other);
       } else if (file.variants.vocals) {
-        const n = file.original.left.length;
+        const n = Math.min(file.original.left.length, file.variants.vocals.left.length);
         const left = new Float32Array(n);
         const right = new Float32Array(n);
         for (let i = 0; i < n; i++) {
@@ -456,7 +512,11 @@ export const useStudio = create<StudioState>()(
     if (key === 'karaoke') {
       if (!file.variants.vocals) return null;
       const intensity = karaokeIntensity ?? get().settings.karaokeIntensity;
-      const kar = dspKaraoke(file.original, file.variants.vocals, intensity);
+      const kar = dspKaraoke(
+        originalSlice(file.variants.vocals.left.length),
+        file.variants.vocals,
+        intensity
+      );
       set((s) => ({
         files: s.files.map((f) =>
           f.id === fileId ? { ...f, variants: { ...f.variants, karaoke: kar }, karaokeCachedAt: intensity } : f
@@ -519,10 +579,12 @@ export const useStudio = create<StudioState>()(
         } else if (rec.blob) {
           const buf = await rec.blob.arrayBuffer();
           const decoded = await decodeToStereo44k(buf, rec.name);
-          const n = rec.originalSamples > 0 ? Math.min(rec.originalSamples, decoded.left.length) : decoded.left.length;
+          // Original sempre inteiro. (Versões antigas cortavam o original no
+          // Modo Amostra e gravavam originalSamples=30 s; ignorar esse corte
+          // aqui recupera a música inteira dos projetos já salvos.)
           original = {
-            left: decoded.left.slice(0, n),
-            right: decoded.right.slice(0, n),
+            left: decoded.left,
+            right: decoded.right,
             sampleRate: decoded.sampleRate,
           };
         }
@@ -539,7 +601,7 @@ export const useStudio = create<StudioState>()(
           id: rec.id,
           name: rec.name,
           sizeBytes: rec.sizeBytes,
-          durationSec: rec.durationSec,
+          durationSec: original.left.length / original.sampleRate,
           status: rec.status === 'concluido' ? 'concluido' : 'fila',
           progress: rec.status === 'concluido' ? 1 : 0,
           etaSec: null,
@@ -1005,18 +1067,17 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
     progress: 1,
     statusText: 'Concluído',
     etaSec: null,
-    variants: { ...file.variants, ...finalVariants },
+    // Variantes substituídas por inteiro: nada da separação anterior
+    // sobrevive (karaokê/custom derivados dos stems velhos incluídos).
+    variants: { ...finalVariants },
     available: finalAvail,
     engineUsed: settings.engine,
     vocalResidualPct: vocalResidual,
-    // se o corte do Modo Amostra foi aplicado, substitui o "original" tocável
+    karaokeCachedAt: undefined,
+    processedVersion: (file.processedVersion ?? 0) + 1,
+    // Modo Amostra NÃO toca no original: os stems têm 30 s, a música segue
+    // inteira e recuperável ao desligar o modo e reprocessar.
   });
-
-  if (settings.sampleMode) {
-    set((s) => ({
-      files: s.files.map((f) => (f.id === fileId ? { ...f, original: src, durationSec: src.left.length / fs } : f)),
-    }));
-  }
   get().addLog(
     `"${file.name}" concluído (${settings.engine === 'ia' ? 'IA · Demucs' : 'DSP'}${settings.ensemble ? ' + ensemble' : ''}) — ${finalAvail.length} variantes.`,
     'ok'

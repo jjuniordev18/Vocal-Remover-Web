@@ -41,6 +41,8 @@ export interface FileItem {
   available: VariantKey[];
   engineUsed?: 'ia' | 'dsp';
   karaokeCachedAt?: number; // intensidade usada quando o karaokê foi materializado
+  /** Incrementa a cada (re)processamento — invalida caches derivados (player). */
+  processedVersion?: number;
   /** Resíduo de voz no instrumental (% RMS central). Menor = separação melhor. */
   vocalResidualPct?: number;
 }
@@ -105,6 +107,14 @@ export const SEPARATION_KEYS: ReadonlyArray<keyof Settings> = [
 export const MODEL_URL =
   'https://huggingface.co/timcsy/demucs-web-onnx/resolve/main/htdemucs_embedded.onnx';
 export const MODEL_SIZE_MB = 164;
+/** Tamanho exato do htdemucs_embedded.onnx publicado (X-Linked-Size do HF).
+ *  Usado para validar o cache legado (sem metadados de integridade). */
+export const MODEL_EXPECTED_BYTES = 180_534_758;
+
+/** Limites de entrada — tudo é decodificado inteiro na RAM do navegador. */
+export const MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 MB por arquivo
+export const MAX_DURATION_SEC = 15 * 60; // 15 min por arquivo
+export const MAX_FILES_PER_BATCH = 10; // arquivos por seleção/arrasto
 
 export const VARIANT_LABELS: Record<VariantKey, string> = {
   original: 'Original',

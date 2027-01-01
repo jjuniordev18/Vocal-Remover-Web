@@ -23,7 +23,14 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => !k.startsWith(VERSION)).map((k) => caches.delete(k)))
+        // Só apaga caches antigos DESTE app (prefixo vrw-). Caches de modelo
+        // (uvr-model-cache, transformers-cache do Whisper) ficam intactos —
+        // apagá-los forçava re-download de ~164 MB a cada atualização.
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith('vrw-') && !k.startsWith(VERSION))
+            .map((k) => caches.delete(k))
+        )
       )
       .then(() => self.clients.claim())
   );

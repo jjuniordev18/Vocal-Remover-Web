@@ -74,14 +74,14 @@ export function PlayerPanel() {
       abPrevRef.current = mode;
       setAbSide('b');
       setMode('original');
-      if (playing) startPlayback(position);
+      if (playing) startPlayback(position, undefined, 'original');
     } else {
       const back = abPrevRef.current;
       abPrevRef.current = null;
       setAbSide('a');
       if (back && back !== 'original') {
         setMode(back);
-        if (playing) startPlayback(position);
+        if (playing) startPlayback(position, undefined, back);
       }
     }
   };
@@ -103,6 +103,8 @@ export function PlayerPanel() {
   const sourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const startRef = useRef(0); // ctx.currentTime - position
   const bufCacheRef = useRef(new Map<string, AudioBuffer>());
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const rafRef = useRef(0);
 
   const fileId = file?.id ?? null;
@@ -113,8 +115,21 @@ export function PlayerPanel() {
     if (mode === 'original') return file.original;
     // Karaokê é puro e determinístico: deriva SEM setState durante o render
     // (chamar ensureVariant aqui dispara warning do React).
-    if (mode === 'karaoke' && !file.variants.karaoke && file.variants.vocals) {
-      return dspKaraoke(file.original, file.variants.vocals, settings.karaokeIntensity);
+    if (
+      mode === 'karaoke' &&
+      file.variants.vocals &&
+      (!file.variants.karaoke || file.karaokeCachedAt !== settings.karaokeIntensity)
+    ) {
+      const n = file.variants.vocals.left.length;
+      const orig =
+        file.original.left.length === n
+          ? file.original
+          : {
+              left: file.original.left.slice(0, n),
+              right: file.original.right.slice(0, n),
+              sampleRate: file.original.sampleRate,
+            };
+      return dspKaraoke(orig, file.variants.vocals, settings.karaokeIntensity);
     }
     return ensureVariant(file.id, mode, settings.karaokeIntensity) ?? file.variants[mode] ?? null;
   }, [file, mode, settings.karaokeIntensity, ensureVariant]);
@@ -142,7 +157,7 @@ export function PlayerPanel() {
 
   const getAudioBuffer = useCallback(
     (f: FileItem, v: VariantKey): AudioBuffer | null => {
-      const key = `${f.id}:${v}:${f.karaokeCachedAt ?? ''}`;
+      const key = `${f.id}:${v}:v${f.processedVersion ?? 0}:${v === 'karaoke' ? settings.karaokeIntensity : (f.karaokeCachedAt ?? '')}`;
       const cached = bufCacheRef.current.get(key);
       if (cached) return cached;
       const data =
@@ -161,7 +176,8 @@ export function PlayerPanel() {
   );
 
   const stemsForMode = useCallback(
-    (f: FileItem): VariantKey[] => {
+    (f: FileItem, modeOverride?: VariantKey | 'mixer'): VariantKey[] => {
+      const mode = modeOverride ?? modeRef.current;
       if (mode === 'mixer') {
         const stems: VariantKey[] = [];
         if (f.variants.vocals) stems.push('vocals');
@@ -177,11 +193,12 @@ export function PlayerPanel() {
       }
       return [mode];
     },
-    [mode]
+    []
   );
 
   const startPlayback = useCallback(
-    (offset: number, mixerOverride?: MixerState) => {
+    (offset: number, mixerOverride?: MixerState, modeOverride?: VariantKey | 'mixer') => {
+      const mode = modeOverride ?? modeRef.current;
       if (!file) return;
       if (!ctxRef.current) {
         ctxRef.current = new AudioContext();
@@ -196,7 +213,7 @@ export function PlayerPanel() {
       stopSources();
 
       const mx = mixerOverride ?? mixer;
-      const variants = stemsForMode(file);
+      const variants = stemsForMode(file, mode);
       const nodes: AudioBufferSourceNode[] = [];
       for (const v of variants) {
         const buf = getAudioBuffer(file, v);
@@ -220,10 +237,11 @@ export function PlayerPanel() {
       startRef.current = ctx.currentTime - offset;
       setPlaying(true);
 
+      const bufDuration = Math.max(...nodes.map((n) => n.buffer?.duration ?? 0));
       const primary = nodes[0];
       primary.onended = () => {
         const pos = ctx.currentTime - startRef.current;
-        if (pos >= duration - 0.05) {
+        if (pos >= bufDuration - 0.05) {
           setPlaying(false);
           setPosition(0);
         }
@@ -232,13 +250,13 @@ export function PlayerPanel() {
       const tick = () => {
         if (!ctxRef.current) return;
         const pos = ctxRef.current.currentTime - startRef.current;
-        if (pos <= duration) setPosition(Math.max(0, pos));
+        if (pos <= bufDuration) setPosition(Math.max(0, pos));
         rafRef.current = requestAnimationFrame(tick);
       };
       cancelAnimationFrame(rafRef.current);
       rafRef.current = requestAnimationFrame(tick);
     },
-    [file, getAudioBuffer, stemsForMode, mode, mixer, duration]
+    [file, getAudioBuffer, stemsForMode, mixer]
   );
 
   const togglePlay = () => {
@@ -268,7 +286,9 @@ export function PlayerPanel() {
     setMode(v);
     abPrevRef.current = null;
     setAbSide('a');
-    if (playing) startPlayback(position);
+    // modeOverride: sem ele, o startPlayback lia o `mode` antigo do closure
+    // e reiniciava a variante anterior.
+    if (playing) startPlayback(position, undefined, v);
   };
 
   // Volume mestre ao vivo — aplica no GainNode sem recriar as fontes
