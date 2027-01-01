@@ -3,7 +3,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStudio } from '@/lib/studio-store';
 import type { LyricDoc } from '@/lib/lyrics';
-import { parseLyrics, toLrc } from '@/lib/lyrics';
+import {
+  alignPastedLyrics,
+  editLineText,
+  formatTimeInput,
+  insertLineAfter,
+  lineEndSec,
+  parseLyrics,
+  parseTimeInput,
+  removeLine,
+  scaleLyricsTempo,
+  setLineTimes,
+  toLrc,
+  toSrt,
+  toTxt,
+} from '@/lib/lyrics';
+import { clampPitchTempo, pitchTempoSuffix } from '@/lib/audio/pitch-tempo';
 import { fmtTime } from '@/lib/types';
 import { saveBlob } from '@/lib/save';
 import { toast } from '@/hooks/use-toast';
@@ -13,7 +28,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
-  Captions, Download, FileUp, Mic2, Pause, Play, RotateCcw, Sparkles, Stamp, Trash2, Type, Undo2, X, Loader2,
+  Captions, Check, Download, FileUp, Mic2, Pause, Pencil, Play, Plus, RotateCcw, Sparkles, Stamp, Trash2, Type, Undo2, X, Loader2,
 } from 'lucide-react';
 import type { WhisperModelKey } from '@/lib/whisper';
 import { WHISPER_MODELS } from '@/lib/whisper';
@@ -35,6 +50,9 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
 
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [alignOpen, setAlignOpen] = useState(false);
+  const [alignText, setAlignText] = useState('');
   const [syncing, setSyncing] = useState(false);
   const [txOpen, setTxOpen] = useState(false);
   const [txModel, setTxModel] = useState<WhisperModelKey>('base');
@@ -82,11 +100,55 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
     if (!parsed.hasTimes) setSyncing(true);
   };
 
-  const exportLrc = () => {
+  /** Letra editada à mão não some sem aviso (Fase 4). */
+  const confirmOverwriteEdited = (action: string): boolean => {
+    if (!doc?.edited) return true;
+    return window.confirm(
+      `Você corrigiu esta letra à mão. ${action} vai substituir as correções. Continuar?`
+    );
+  };
+
+  const useAligned = () => {
     if (!doc || !file) return;
-    const lrc = toLrc(doc);
-    void saveBlob(new Blob([lrc], { type: 'text/plain;charset=utf-8' }), `${baseName(file.name)}.lrc`);
-    addLog(`"${baseName(file.name)}.lrc" salvo.`, 'ok');
+    if (!confirmOverwriteEdited('Alinhar a letra colada')) return;
+    const result = alignPastedLyrics(doc, alignText, file.durationSec);
+    if (!result) {
+      toast({
+        title: 'Não deu para alinhar',
+        description: 'Cole ao menos um verso e garanta que a letra atual já tem tempos (transcreva ou sincronize antes).',
+        variant: 'destructive',
+      });
+      return;
+    }
+    saveDoc(
+      result.doc,
+      `letra própria alinhada (${result.pastedCount} versos sobre ${result.timedCount} tempos, ${result.mode})`
+    );
+    setAlignOpen(false);
+    setAlignText('');
+    toast({
+      title: result.mode === 'exato' ? 'Letra alinhada aos tempos' : 'Letra alinhada (aproximação)',
+      description:
+        result.mode === 'exato'
+          ? 'Mesmo número de versos: só o texto trocou, os tempos ficaram.'
+          : 'Número de versos diferente: os tempos foram interpolados. Confira no player e ajuste linha a linha em Editar letra.',
+    });
+  };
+
+  const exportLyrics = (kind: 'lrc' | 'srt' | 'txt') => {
+    if (!doc || !file) return;
+    // Respeita o andamento ajustado, igual ao .lrc que acompanha o ZIP.
+    const pt = clampPitchTempo(file.pitchSemitones ?? 0, file.tempoRate ?? 1);
+    const scaled = scaleLyricsTempo(doc, pt.tempoRate);
+    const text =
+      kind === 'lrc' ? toLrc(scaled) : kind === 'srt' ? toSrt(scaled, file.durationSec / pt.tempoRate) : toTxt(scaled);
+    if (!text) {
+      toast({ title: 'Nada para exportar', description: 'A letra não tem linhas utilizáveis neste formato.', variant: 'destructive' });
+      return;
+    }
+    const name = `${baseName(file.name)}${pitchTempoSuffix(pt)}.${kind}`;
+    void saveBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), name);
+    addLog(`"${name}" salvo${pt.tempoRate !== 1 ? ' (tempos reescalados para o andamento ajustado)' : ''}.`, 'ok');
   };
 
   // ------------------------------------------------------------------ sincronização manual
@@ -421,19 +483,59 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
 
   // Documento existente
   const timed = lines.filter((l) => l.t >= 0).length;
+  const durationSec = file?.durationSec;
+  const hasWordTimes = lines.some((l) => l.words && l.words.length);
+  const commitText = (i: number, value: string) => {
+    if (value.trim() === lines[i].text) return;
+    saveDoc(editLineText(doc, i, value, durationSec));
+  };
+  const commitTimes = (i: number, startRaw: string, endRaw: string) => {
+    const start = parseTimeInput(startRaw);
+    const end = parseTimeInput(endRaw);
+    if (start === null || end === null) {
+      toast({ title: 'Tempo não entendido', description: 'Use o formato 1:23.4 (minutos:segundos.décimos).', variant: 'destructive' });
+      return;
+    }
+    saveDoc(setLineTimes(doc, i, start, end, durationSec));
+  };
+  const timeInputCls =
+    'h-8 w-[4.6rem] shrink-0 rounded border border-[var(--line-accent)] bg-[var(--bg-elev2)] px-1.5 font-mono text-[11px] text-[var(--text-2)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]';
+
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Captions className="size-4 text-[#a3e635]" />
         <span className="text-[13px] font-semibold text-[var(--text-2)]">
           {doc.title || 'Letra'} · {lines.length} linhas · {timed === lines.length ? 'sincronizada' : timed > 0 ? `${timed} com tempo` : 'sem tempos'}
         </span>
+        {doc.edited && (
+          <span className="rounded bg-[var(--accent)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
+            editada à mão
+          </span>
+        )}
       </div>
+      <p className="text-[11px] leading-snug text-[var(--text-4)]">
+        {doc.source === 'whisper'
+          ? 'Transcrição automática erra nome próprio, gíria e canto sobreposto — corrigir é parte do fluxo. '
+          : ''}
+        {hasWordTimes
+          ? 'Destaque palavra a palavra com os tempos reais da transcrição.'
+          : 'Sem tempos de palavra: o destaque no player é uma estimativa proporcional dentro de cada linha.'}{' '}
+        As correções ficam salvas no projeto.
+      </p>
 
       <div>
         <div className="mb-1 flex items-center justify-between text-[12px] text-[var(--text-4)]">
           <span>Ajuste fino da sincronia (adiantar/atrasar tudo)</span>
-          <span className="font-mono text-[var(--text-2)]">{doc.offset > 0 ? '+' : ''}{doc.offset.toFixed(1)} s</span>
+          <span className="flex items-center gap-1">
+            <Button size="sm" variant="ghost" className="h-6 px-1.5 font-mono text-[11px] text-[var(--text-4)]" aria-label="Atrasar a letra em 100 milissegundos" onClick={() => saveDoc({ ...doc, offset: Math.round((doc.offset - 0.1) * 10) / 10 })}>
+              −100 ms
+            </Button>
+            <span className="font-mono text-[var(--text-2)]">{doc.offset > 0 ? '+' : ''}{doc.offset.toFixed(1)} s</span>
+            <Button size="sm" variant="ghost" className="h-6 px-1.5 font-mono text-[11px] text-[var(--text-4)]" aria-label="Adiantar a letra em 100 milissegundos" onClick={() => saveDoc({ ...doc, offset: Math.round((doc.offset + 0.1) * 10) / 10 })}>
+              +100 ms
+            </Button>
+          </span>
         </div>
         <Slider
           value={[doc.offset]}
@@ -445,30 +547,133 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
         />
       </div>
 
-      <ScrollArea className="h-44 rounded-md border border-[var(--line-strong)] bg-[var(--bg-deep)]">
-        <div className="p-2 font-mono text-[11px] leading-relaxed">
-          {lines.map((l, i) => (
-            <p key={i} className="flex items-baseline gap-2 px-1.5 py-0.5">
-              <span className={`w-12 shrink-0 ${l.t >= 0 ? 'text-[var(--accent)]' : 'text-[var(--text-5)]'}`}>{l.t >= 0 ? fmtTime(l.t + doc.offset) : '—'}</span>
-              <span className="text-[var(--text-2)]">{l.text}</span>
-            </p>
-          ))}
+      {editing ? (
+        <div className="space-y-2">
+          <p className="text-[11px] leading-snug text-[var(--text-4)]">
+            Corrija o texto e os tempos (início/fim, formato <span className="font-mono">1:23.4</span>).
+            Linha vazia marca trecho sem letra. Tudo salva sozinho no projeto.
+          </p>
+          <ScrollArea className="h-64 rounded-md border border-[var(--line-strong)] bg-[var(--bg-deep)]">
+            <div className="space-y-1 p-2">
+              {lines.map((l, i) => {
+                const end = lineEndSec(lines, i, durationSec);
+                return (
+                  <div key={`${i}-${l.t}-${l.text}`} className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      aria-label={`Início da linha ${i + 1}`}
+                      className={timeInputCls}
+                      defaultValue={l.t >= 0 ? formatTimeInput(l.t) : ''}
+                      placeholder="0:00.0"
+                      inputMode="decimal"
+                      onBlur={(e) => {
+                        const endEl = e.currentTarget.parentElement?.querySelector<HTMLInputElement>('[data-end]');
+                        commitTimes(i, e.currentTarget.value, endEl?.value ?? '');
+                      }}
+                      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                    />
+                    <input
+                      data-end
+                      aria-label={`Fim da linha ${i + 1}`}
+                      className={timeInputCls}
+                      defaultValue={end !== null ? formatTimeInput(end) : ''}
+                      placeholder="0:00.0"
+                      inputMode="decimal"
+                      onBlur={(e) => {
+                        const startEl = e.currentTarget.parentElement?.querySelector<HTMLInputElement>('input');
+                        commitTimes(i, startEl?.value ?? '', e.currentTarget.value);
+                      }}
+                      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                    />
+                    <input
+                      aria-label={`Texto da linha ${i + 1}`}
+                      className="h-8 min-w-40 flex-1 rounded border border-[var(--line-accent)] bg-[var(--bg-elev2)] px-2 text-[12px] text-[var(--text-2)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+                      defaultValue={l.text}
+                      placeholder="(trecho sem letra)"
+                      onBlur={(e) => commitText(i, e.currentTarget.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                    />
+                    <Button size="sm" variant="ghost" className="h-8 w-8 shrink-0 p-0 text-[var(--text-4)] hover:text-[var(--text-1)]" aria-label={`Inserir linha depois da ${i + 1}`} onClick={() => saveDoc(insertLineAfter(doc, i, durationSec))}>
+                      <Plus className="size-3.5" />
+                    </Button>
+                    <Button size="sm" variant="ghost" className="h-8 w-8 shrink-0 p-0 text-[var(--text-4)] hover:text-[var(--danger)]" aria-label={`Apagar linha ${i + 1}`} onClick={() => saveDoc(removeLine(doc, i))}>
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          </ScrollArea>
         </div>
-      </ScrollArea>
+      ) : (
+        <ScrollArea className="h-44 rounded-md border border-[var(--line-strong)] bg-[var(--bg-deep)]">
+          <div className="p-2 font-mono text-[11px] leading-relaxed">
+            {lines.map((l, i) => (
+              <p key={i} className="flex items-baseline gap-2 px-1.5 py-0.5">
+                <span className={`w-12 shrink-0 ${l.t >= 0 ? 'text-[var(--accent)]' : 'text-[var(--text-5)]'}`}>{l.t >= 0 ? fmtTime(l.t + doc.offset) : '—'}</span>
+                <span className="text-[var(--text-2)]">{l.text || <em className="text-[var(--text-5)]">(trecho sem letra)</em>}</span>
+              </p>
+            ))}
+          </div>
+        </ScrollArea>
+      )}
+
+      {alignOpen && (
+        <div className="space-y-2 rounded-md border border-[var(--line-strong)] bg-[var(--bg-deep)] p-3">
+          <p className="text-[12px] leading-snug text-[var(--text-4)]">
+            Cole a letra certa, <strong className="text-[var(--text-2)]">um verso por linha</strong>. Ela entra sobre os
+            tempos que já existem: mesmo número de versos, troca só o texto; número diferente, os tempos são
+            interpolados — aproximação para conferir no player e ajustar em Editar letra.
+          </p>
+          <Textarea
+            value={alignText}
+            onChange={(e) => setAlignText(e.target.value)}
+            placeholder={'Primeiro verso\nSegundo verso\nRefrão…'}
+            className="min-h-32 border-[var(--line-accent)] bg-[var(--bg-deep)] font-mono text-[12px] text-[var(--text-2)] placeholder:text-[var(--text-6)]"
+          />
+          <div className="flex gap-2">
+            <Button size="sm" className="h-8 bg-[var(--accent)] font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]" onClick={useAligned}>
+              Alinhar aos tempos atuais
+            </Button>
+            <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[var(--text-4)] hover:text-[var(--text-1)]" onClick={() => setAlignOpen(false)}>
+              Cancelar
+            </Button>
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-1.5">
+        <Button
+          size="sm"
+          className="h-8 bg-[var(--accent)] font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+          onClick={() => setEditing((v) => !v)}
+        >
+          {editing ? <Check className="size-3.5" /> : <Pencil className="size-3.5" />}
+          {editing ? 'Pronto' : 'Editar letra'}
+        </Button>
+        <Button size="sm" variant="outline" className="h-8 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[12px] text-[var(--text-2)] hover:bg-[var(--bg-hover)]" onClick={() => setAlignOpen((v) => !v)}>
+          <Type className="size-3.5" /> Colar letra própria
+        </Button>
         <Button size="sm" className="h-8 bg-[var(--warn)] font-bold text-[var(--accent-fg)] hover:bg-[#fcd34d]" onClick={enterSync}>
           <Mic2 className="size-3.5" /> Sincronizar / Re-marcar tempos
         </Button>
-        <Button size="sm" variant="outline" className="h-8 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[12px] text-[var(--text-2)] hover:bg-[var(--bg-hover)]" onClick={exportLrc}>
-          <Download className="size-3.5" /> Exportar .lrc
+        <Button size="sm" variant="outline" className="h-8 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[12px] text-[var(--text-2)] hover:bg-[var(--bg-hover)]" onClick={() => exportLyrics('lrc')}>
+          <Download className="size-3.5" /> .lrc
+        </Button>
+        <Button size="sm" variant="outline" className="h-8 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[12px] text-[var(--text-2)] hover:bg-[var(--bg-hover)]" onClick={() => exportLyrics('srt')}>
+          <Download className="size-3.5" /> .srt
+        </Button>
+        <Button size="sm" variant="outline" className="h-8 border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[12px] text-[var(--text-2)] hover:bg-[var(--bg-hover)]" onClick={() => exportLyrics('txt')}>
+          <Download className="size-3.5" /> .txt
         </Button>
         {!transcribing && (
           <Button
             size="sm"
             variant="outline"
             className="h-8 border-[var(--warn)]/40 text-[12px] text-[var(--warn)] hover:bg-[var(--warn)]/10"
-            onClick={() => void transcribeLyrics(fileId, { model: txModel, language: txLang || undefined })}
+            onClick={() => {
+              if (!confirmOverwriteEdited('Transcrever novamente')) return;
+              void transcribeLyrics(fileId, { model: txModel, language: txLang || undefined });
+            }}
           >
             <Sparkles className="size-3.5" /> Transcrever novamente
           </Button>
@@ -477,7 +682,11 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
           size="sm"
           variant="ghost"
           className="ml-auto h-8 text-[12px] text-[var(--text-4)] hover:text-[var(--danger)]"
-          onClick={() => saveDoc(null)}
+          onClick={() => {
+            if (!confirmOverwriteEdited('Remover a letra')) return;
+            setEditing(false);
+            saveDoc(null);
+          }}
         >
           <Trash2 className="size-3.5" /> Remover
         </Button>

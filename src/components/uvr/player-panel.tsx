@@ -29,7 +29,7 @@ import {
   type PitchTempoNode,
 } from '@/lib/audio/pitch-tempo';
 import type { LyricDoc } from '@/lib/lyrics';
-import { activeLineIndex, toLrc } from '@/lib/lyrics';
+import { activeLineIndex, lineEndSec, scaleLyricsTempo, toLrc, wordsForLine } from '@/lib/lyrics';
 import { Waveform, usePeaks } from './waveform';
 import { ONDA_AZUL } from '@/lib/landing-images';
 import { Spectrogram } from './spectrogram';
@@ -576,18 +576,7 @@ export function PlayerPanel() {
     // alterado, os tempos da letra são reescalados para continuar sincronizados
     // com o audio exportado.
     const doc = lyricsMap[f.id];
-    const scaledDoc =
-      doc && pt.tempoRate !== 1
-        ? {
-            ...doc,
-            offset: doc.offset / pt.tempoRate,
-            lines: doc.lines.map((l) => ({
-              ...l,
-              t: l.t >= 0 ? l.t / pt.tempoRate : l.t,
-              words: l.words?.map((w) => ({ ...w, t: w.t / pt.tempoRate })),
-            })),
-          }
-        : doc;
+    const scaledDoc = doc ? scaleLyricsTempo(doc, pt.tempoRate) : doc;
     const extraFiles =
       scaledDoc && scaledDoc.lines.length
         ? [{ entryName: `${baseName(f.name)}${ptSuffix}.lrc`, text: toLrc(scaledDoc) }]
@@ -1336,15 +1325,17 @@ function KaraokeOverlay({ doc, position }: { doc: LyricDoc; position: number }) 
   const container =
     'flex min-h-14 flex-col items-center justify-center rounded-md border border-[var(--line-strong)] bg-[var(--bg-deep)] px-3 py-2 text-center';
 
-  // ---- karaokê palavra a palavra
-  const words = cur?.words;
+  // ---- karaokê palavra a palavra (timestamps reais do Whisper; sem eles,
+  // estimativa proporcional dentro da linha — Fase 4)
+  const words = cur ? wordsForLine(doc.lines, idx) : undefined;
   if (cur && words && words.length) {
     return (
       <div className={container} aria-live="polite" aria-label="Legenda karaokê">
         <p className="min-h-6 text-[15px] font-semibold leading-snug">
           {words.map((w, i) => {
             const wStart = w.t;
-            const nextWordT = i + 1 < words.length ? words[i + 1].t : (next?.t ?? wStart + 0.5);
+            const nextWordT =
+              i + 1 < words.length ? words[i + 1].t : (lineEndSec(doc.lines, idx) ?? next?.t ?? wStart + 0.5);
             const wEnd = Math.max(wStart + 0.12, Math.min(nextWordT, wStart + 1.5));
             const pct = Math.max(0, Math.min(1, (tEff - wStart) / (wEnd - wStart)));
             const fill =

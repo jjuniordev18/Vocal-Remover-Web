@@ -8,6 +8,7 @@
 import type { Settings, FileItem, VoiceMixSettings } from './types';
 import { clampVoiceMix, parseVoiceMix } from './voice-recording';
 import type { LyricDoc } from './lyrics';
+import { parseLyricDoc } from './lyrics';
 import { clampPitchTempo, parsePitchTempo, type PitchTempo } from './audio/pitch-tempo';
 
 export interface ProjectFile {
@@ -63,5 +64,12 @@ export function parseProject(json: string): ProjectFile {
   // para a faixa válida ou descarta o campo (projetos antigos não o têm).
   const pitchTempo = parsePitchTempo(p.pitchTempo);
   const voiceMix = parseVoiceMix(p.voiceMix);
-  return { ...(p as ProjectFile), pitchTempo: pitchTempo ?? undefined, voiceMix: voiceMix ?? undefined };
+  // Letra fora do formato não entra no app: valida/sanitiza ou descarta.
+  const lyrics = parseLyricDoc(p.lyrics);
+  return {
+    ...(p as ProjectFile),
+    pitchTempo: pitchTempo ?? undefined,
+    voiceMix: voiceMix ?? undefined,
+    lyrics: lyrics ?? undefined,
+  };
 }

@@ -76,7 +76,12 @@ export function groupWordsIntoLines(
   const flush = () => {
     if (!cur.length) return;
     const w: LyricWord[] = cur.map((x) => ({ t: x.start, text: x.text }));
-    lines.push({ t: cur[0].start, text: w.map((x) => x.text).join(' ').trim(), words: w });
+    lines.push({
+      t: cur[0].start,
+      end: cur[cur.length - 1].end,
+      text: w.map((x) => x.text).join(' ').trim(),
+      words: w,
+    });
     cur = [];
   };
 

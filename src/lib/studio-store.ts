@@ -25,7 +25,7 @@ import { resolveRunParams } from '@/lib/light-mode';
 import { sanitizeOnlyFlags, wantedMainVariants, repairAvailable, availableFromVariants } from '@/lib/variants';
 import { getCachedModel, downloadModel } from '@/lib/inference/model-cache';
 import type { LyricDoc } from '@/lib/lyrics';
-import { loadLyricsFromLocal, saveLyricsToLocal } from '@/lib/lyrics';
+import { loadLyricsFromLocal, parseLyricDoc, saveLyricsToLocal } from '@/lib/lyrics';
 import type { WhisperModelKey } from '@/lib/whisper';
 import { transcribeStereo, WHISPER_MODELS } from '@/lib/whisper';
 import { toast } from '@/hooks/use-toast';
@@ -237,7 +237,7 @@ function persistProjectSafe(fileId: string): void {
   if (!st.settings.persistProjects) return;
   const item = st.files.find((f) => f.id === fileId);
   if (!item || item.original.left.length === 0) return;
-  putProject(item, originalBlobs.get(fileId) ?? null).catch((e) => {
+  putProject(item, originalBlobs.get(fileId) ?? null, st.lyrics[fileId] ?? null).catch((e) => {
     const msg = e instanceof Error ? e.message : String(e);
     st.addLog(`Não foi possível salvar "${item.name}" no cache local: ${msg}`, 'warn');
   });
@@ -726,6 +726,17 @@ export const useStudio = create<StudioState>()(
     // Persiste por NOME do arquivo (sobrevive a recarregamentos; a letra volta
     // sozinha quando o mesmo arquivo for adicionado de novo).
     if (file) saveLyricsToLocal(file.name, doc);
+    // E dentro do projeto no IndexedDB (Fase 4), com debounce: editar linha a
+    // linha não regrava o projeto inteiro a cada tecla.
+    const prev = pitchTempoPersistTimers.get(fileId);
+    if (prev) clearTimeout(prev);
+    pitchTempoPersistTimers.set(
+      fileId,
+      setTimeout(() => {
+        pitchTempoPersistTimers.delete(fileId);
+        persistProjectSafe(fileId);
+      }, 800)
+    );
   },
 
   cancelTranscription: () => {
@@ -807,8 +818,19 @@ export const useStudio = create<StudioState>()(
       if (failed) get().addLog(`${failed} projeto(s) do cache local estavam ilegíveis e foram descartados.`, 'warn');
       return;
     }
+    // Letras salvas dentro dos projetos (Fase 4) voltam junto — inclusive as
+    // correções manuais. Projeto antigo sem letra no IndexedDB cai no
+    // localStorage por nome, como antes.
+    const restoredLyrics: Record<string, LyricDoc> = {};
+    for (const rec of saved) {
+      if (!restored.some((f) => f.id === rec.id)) continue;
+      const fromProject = parseLyricDoc(rec.lyrics);
+      const doc = fromProject ?? loadLyricsFromLocal(rec.name);
+      if (doc) restoredLyrics[rec.id] = doc;
+    }
     set((s) => ({
       files: [...restored, ...s.files],
+      lyrics: { ...restoredLyrics, ...s.lyrics },
       selectedFileId:
         s.selectedFileId ?? (restored.find((f) => f.status === 'concluido') ?? restored[0]).id,
     }));
@@ -866,6 +888,7 @@ export const useStudio = create<StudioState>()(
         lines: result.lines,
         offset: 0,
         hasTimes: true,
+        source: 'whisper',
       };
       get().setLyricsDoc(fileId, doc);
       get().addLog(`Letra transcrita automaticamente: ${result.lines.length} versos salvos como legenda karaokê.`, 'ok');

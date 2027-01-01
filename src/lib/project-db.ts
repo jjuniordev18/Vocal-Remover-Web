@@ -18,6 +18,7 @@
 
 import type { FileItem, StereoData, VariantKey, VoiceMixSettings } from './types';
 import { clampVoiceMix } from './voice-recording';
+import type { LyricDoc } from './lyrics';
 
 const DB_NAME = 'vrw-projects-v1';
 const STORE = 'files';
@@ -55,6 +56,8 @@ export interface PersistedProject {
   }>;
   activeVoiceTakeId?: string | null;
   voiceMix?: VoiceMixSettings;
+  /** Letra (editada ou não) — Fase 4: volta junto com o projeto restaurado. */
+  lyrics?: LyricDoc;
   /** Amostras do "original" desta sessão (restaurações cortam o blob nisso). */
   originalSamples: number;
   sampleRate: number;
@@ -173,7 +176,7 @@ async function deleteById(db: IDBDatabase, id: string): Promise<void> {
  * os projetos mais antigos são removidos. Erros de cota são propagados
  * para o chamador reportar no log.
  */
-export async function putProject(item: FileItem, blob: Blob | null): Promise<void> {
+export async function putProject(item: FileItem, blob: Blob | null, lyrics?: LyricDoc | null): Promise<void> {
   const db = await openDb();
   if (!db) throw new Error('IndexedDB indisponível neste navegador');
 
@@ -226,6 +229,7 @@ export async function putProject(item: FileItem, blob: Blob | null): Promise<voi
     voiceTakes,
     activeVoiceTakeId: item.activeVoiceTakeId ?? null,
     voiceMix: item.voiceMix ? clampVoiceMix(item.voiceMix) : undefined,
+    lyrics: lyrics ?? undefined,
     originalSamples: item.original.left.length,
     sampleRate: item.original.sampleRate,
     savedAt: Date.now(),
