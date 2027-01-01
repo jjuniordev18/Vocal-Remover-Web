@@ -7,6 +7,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { fmtBytes, fmtTime } from '@/lib/types';
 import { parseProject } from '@/lib/project';
+import { pitchLabel, savePendingPitchTempo, tempoLabel } from '@/lib/audio/pitch-tempo';
 import { saveLyricsToLocal } from '@/lib/lyrics';
 import { toast } from '@/hooks/use-toast';
 import { Hint } from './hint';
@@ -48,6 +49,7 @@ export function FileQueue() {
   const startProcessing = useStudio((s) => s.startProcessing);
   const setSettings = useStudio((s) => s.setSettings);
   const setLyricsDoc = useStudio((s) => s.setLyricsDoc);
+  const setPitchTempo = useStudio((s) => s.setPitchTempo);
   const addLog = useStudio((s) => s.addLog);
 
   // seleção para "processar selecionados" (estado local da fila; ids mortos são
@@ -86,6 +88,23 @@ export function FileQueue() {
       const p = parseProject(await f.text());
       setSettings(p.settings);
       const target = files.find((x) => x.name === p.file.name);
+      // Tom/tempo do projeto: aplica já se o arquivo estiver na fila; senão
+      // fica pendente por nome e entra sozinho ao carregar o áudio.
+      if (p.pitchTempo) {
+        if (target) {
+          setPitchTempo(target.id, p.pitchTempo.pitchSemitones, p.pitchTempo.tempoRate);
+          addLog(
+            `Tom/tempo do projeto aplicados a "${target.name}": ${pitchLabel(p.pitchTempo.pitchSemitones)}, ${tempoLabel(p.pitchTempo.tempoRate)}.`,
+            'ok'
+          );
+        } else {
+          savePendingPitchTempo(p.file.name, p.pitchTempo);
+          addLog(
+            `Tom/tempo do projeto (${pitchLabel(p.pitchTempo.pitchSemitones)}, ${tempoLabel(p.pitchTempo.tempoRate)}) entram automaticamente quando você carregar "${p.file.name}".`,
+            'ok'
+          );
+        }
+      }
       if (p.lyrics && p.lyrics.lines.length) {
         const doc = { ...p.lyrics, offset: p.lyrics.offset ?? 0 };
         if (target) {

@@ -21,6 +21,12 @@ import type { WhisperModelKey } from '@/lib/whisper';
 import { transcribeStereo, WHISPER_MODELS } from '@/lib/whisper';
 import { toast } from '@/hooks/use-toast';
 import {
+  clampPitchTempo,
+  loadPendingPitchTempo,
+  pitchLabel,
+  tempoLabel,
+} from '@/lib/audio/pitch-tempo';
+import {
   listProjects,
   putProject,
   deleteProject,
@@ -78,6 +84,9 @@ interface StudioState {
 
   /** Grava o resultado das ferramentas (tom/velocidade) como variante "custom". */
   setCustomVariant: (fileId: string, data: StereoData, label: string) => void;
+
+  /** Tom/tempo do player e da exportação (Fase 1), por arquivo, persistido. */
+  setPitchTempo: (fileId: string, pitchSemitones: number, tempoRate: number) => void;
 
 /**
  * Documento de letra por arquivo (legendas karaokê).
@@ -202,6 +211,8 @@ function maybeAutoStart(): void {
   void st.startProcessing();
 }
 
+const pitchTempoPersistTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
 /**
  * Persiste o projeto no IndexedDB (fire-and-forget) — é isso que faz a fila
  * sobreviver ao refresh. Falhas de cota/IO viram aviso no log, nunca erro fatal.
@@ -322,6 +333,22 @@ export const useStudio = create<StudioState>()(
         // que o usuário feche antes de processar).
         originalBlobs.set(id, f);
         persistProjectSafe(id);
+        // Tom/tempo de um projeto importado antes de carregar o arquivo?
+        const pendingPt = loadPendingPitchTempo(f.name);
+        if (pendingPt) {
+          set((s) => ({
+            files: s.files.map((it) =>
+              it.id === id
+                ? { ...it, pitchSemitones: pendingPt.pitchSemitones, tempoRate: pendingPt.tempoRate }
+                : it
+            ),
+          }));
+          get().addLog(
+            `Tom/tempo do projeto importado reaplicados a "${f.name}": ${pitchLabel(pendingPt.pitchSemitones)}, ${tempoLabel(pendingPt.tempoRate)}.`,
+            'ok'
+          );
+          persistProjectSafe(id);
+        }
         // Letra salva anteriormente para este arquivo? Restaura automaticamente.
         const savedDoc = loadLyricsFromLocal(f.name);
         if (savedDoc) {
@@ -543,6 +570,26 @@ export const useStudio = create<StudioState>()(
     get().addLog(`Nova variante criada: ${label}`, 'ok');
   },
 
+  setPitchTempo: (fileId, pitchSemitones, tempoRate) => {
+    const pt = clampPitchTempo(pitchSemitones, tempoRate);
+    set((s) => ({
+      files: s.files.map((f) =>
+        f.id === fileId ? { ...f, pitchSemitones: pt.pitchSemitones, tempoRate: pt.tempoRate } : f
+      ),
+    }));
+    // Persiste no IndexedDB com debounce: arrastar o slider não pode regravar
+    // o projeto inteiro (audio + stems) a cada tick.
+    const prev = pitchTempoPersistTimers.get(fileId);
+    if (prev) clearTimeout(prev);
+    pitchTempoPersistTimers.set(
+      fileId,
+      setTimeout(() => {
+        pitchTempoPersistTimers.delete(fileId);
+        persistProjectSafe(fileId);
+      }, 800)
+    );
+  },
+
   setLyricsDoc: (fileId, doc) => {
     const file = get().files.find((f) => f.id === fileId);
     set((s) => {
@@ -612,6 +659,7 @@ export const useStudio = create<StudioState>()(
           engineUsed: rec.engineUsed,
           karaokeCachedAt: rec.karaokeCachedAt,
           vocalResidualPct: rec.vocalResidualPct,
+          ...clampPitchTempo(rec.pitchSemitones ?? 0, rec.tempoRate ?? 1),
         });
       } catch {
         failed++;

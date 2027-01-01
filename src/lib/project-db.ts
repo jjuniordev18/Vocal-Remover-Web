@@ -38,6 +38,9 @@ export interface PersistedProject {
   engineUsed?: 'ia' | 'dsp';
   karaokeCachedAt?: number;
   vocalResidualPct?: number;
+  /** Tom/tempo do player (Fase 1) — restaurados junto com o projeto. */
+  pitchSemitones?: number;
+  tempoRate?: number;
   /** Amostras do "original" desta sessão (restaurações cortam o blob nisso). */
   originalSamples: number;
   sampleRate: number;
@@ -187,6 +190,8 @@ export async function putProject(item: FileItem, blob: Blob | null): Promise<voi
     engineUsed: item.engineUsed,
     karaokeCachedAt: item.karaokeCachedAt,
     vocalResidualPct: item.vocalResidualPct,
+    pitchSemitones: item.pitchSemitones,
+    tempoRate: item.tempoRate,
     originalSamples: item.original.left.length,
     sampleRate: item.original.sampleRate,
     savedAt: Date.now(),

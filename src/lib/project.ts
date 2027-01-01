@@ -7,6 +7,7 @@
 
 import type { Settings, FileItem } from './types';
 import type { LyricDoc } from './lyrics';
+import { clampPitchTempo, parsePitchTempo, type PitchTempo } from './audio/pitch-tempo';
 
 export interface ProjectFile {
   app: 'vocal-remover-web';
@@ -15,6 +16,8 @@ export interface ProjectFile {
   file: { name: string; durationSec: number };
   engineUsed?: 'ia' | 'dsp';
   settings: Settings;
+  /** Tom/tempo do player (Fase 1) — reaplicados ao importar. */
+  pitchTempo?: PitchTempo;
   quality?: { vocalResidualPct?: number };
   lyrics?: LyricDoc;
 }
@@ -34,6 +37,7 @@ export function buildProject(opts: {
     file: { name: opts.file.name, durationSec: opts.file.durationSec },
     engineUsed: opts.file.engineUsed,
     settings: { ...opts.settings },
+    pitchTempo: clampPitchTempo(opts.file.pitchSemitones ?? 0, opts.file.tempoRate ?? 1),
     quality: { vocalResidualPct: opts.file.vocalResidualPct },
     lyrics: opts.lyrics,
   };
@@ -51,5 +55,8 @@ export function parseProject(json: string): ProjectFile {
   if (!p || p.app !== 'vocal-remover-web' || !p.settings || !p.file?.name) {
     throw new Error('Este arquivo não é um projeto do Vocal Remover Web.');
   }
-  return p as ProjectFile;
+  // Tom/tempo fora da faixa ou com tipo errado não entram no app: normaliza
+  // para a faixa válida ou descarta o campo (projetos antigos não o têm).
+  const pitchTempo = parsePitchTempo(p.pitchTempo);
+  return { ...(p as ProjectFile), pitchTempo: pitchTempo ?? undefined };
 }

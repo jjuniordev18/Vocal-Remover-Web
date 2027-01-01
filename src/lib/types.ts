@@ -45,6 +45,10 @@ export interface FileItem {
   processedVersion?: number;
   /** Resíduo de voz no instrumental (% RMS central). Menor = separação melhor. */
   vocalResidualPct?: number;
+  /** Tom do player/exportação em semitons inteiros (−6..+6; ausente = 0). */
+  pitchSemitones?: number;
+  /** Andamento do player/exportação (0,75..1,25; ausente = 1, sem mudar o tom). */
+  tempoRate?: number;
 }
 
 export interface Settings {

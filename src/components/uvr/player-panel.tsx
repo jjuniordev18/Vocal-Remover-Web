@@ -10,6 +10,23 @@ import { pitchShift, timeStretch, resampleSpeed } from '@/lib/audio/pitch';
 import { saveBlob, sanitizeFileName } from '@/lib/save';
 import { startExport, ExportCancelledError, type ExportStemInput } from '@/lib/export-client';
 import { buildProject } from '@/lib/project';
+import {
+  PITCH_MAX,
+  PITCH_MIN,
+  TEMPO_MAX,
+  TEMPO_MIN,
+  TEMPO_PRESETS,
+  adjustedDurationSec,
+  clampPitchTempo,
+  createPitchTempoNode,
+  isPitchTempoBypass,
+  pitchLabel,
+  pitchTempoSuffix,
+  renderPitchTempoOffline,
+  tempoLabel,
+  type PitchTempo,
+  type PitchTempoNode,
+} from '@/lib/audio/pitch-tempo';
 import type { LyricDoc } from '@/lib/lyrics';
 import { activeLineIndex, toLrc } from '@/lib/lyrics';
 import { Waveform, usePeaks } from './waveform';
@@ -21,7 +38,7 @@ import { Slider } from '@/components/ui/slider';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
-  Play, Pause, Square, Download, FileArchive, Volume1, Volume2, VolumeX, Minus, Plus, Headphones, FlipHorizontal2, Gauge, Save, Waves, Captions, ArrowLeftRight, FolderOutput, Database, Trash2, Sparkles, X,
+  Play, Pause, Square, Download, FileArchive, Volume1, Volume2, VolumeX, Minus, Plus, Headphones, FlipHorizontal2, Gauge, Save, Waves, Captions, ArrowLeftRight, FolderOutput, Database, Trash2, Sparkles, X, RotateCcw, Music2,
 } from 'lucide-react';
 import { Hint } from './hint';
 
@@ -46,6 +63,7 @@ export function PlayerPanel() {
   const settings = useStudio((s) => s.settings);
   const ensureVariant = useStudio((s) => s.ensureVariant);
   const setCustomVariant = useStudio((s) => s.setCustomVariant);
+  const setPitchTempo = useStudio((s) => s.setPitchTempo);
   const setSettings = useStudio((s) => s.setSettings);
   const addLog = useStudio((s) => s.addLog);
   const addDemo = useStudio((s) => s.addDemo);
@@ -63,6 +81,10 @@ export function PlayerPanel() {
   // Exportação em segundo plano (Web Worker): progresso real + cancelamento.
   const [exporting, setExporting] = useState<{ label: string; pct: number } | null>(null);
   const exportCancelRef = useRef<(() => void) | null>(null);
+  const renderCancelRef = useRef(false);
+  // Falha ao carregar o motor de tom/tempo (navegador sem AudioWorklet etc.):
+  // o player continua tocando sem o efeito e o aviso fica visível nos controles.
+  const [effectFailed, setEffectFailed] = useState<string | null>(null);
 
   // Comparação A/B real: um clique alterna entre a variante escolhida (A) e o
   // Original (B) no mesmo ponto da música — posição e estado de reprodução
@@ -77,14 +99,14 @@ export function PlayerPanel() {
       abPrevRef.current = mode;
       setAbSide('b');
       setMode('original');
-      if (playing) startPlayback(position, undefined, 'original');
+      if (playing) void startPlayback(currentPosition(), undefined, 'original');
     } else {
       const back = abPrevRef.current;
       abPrevRef.current = null;
       setAbSide('a');
       if (back && back !== 'original') {
         setMode(back);
-        if (playing) startPlayback(position, undefined, back);
+        if (playing) void startPlayback(currentPosition(), undefined, back);
       }
     }
   };
@@ -104,11 +126,22 @@ export function PlayerPanel() {
   const ctxRef = useRef<AudioContext | null>(null);
   const masterGainRef = useRef<GainNode | null>(null);
   const sourcesRef = useRef<AudioBufferSourceNode[]>([]);
-  const startRef = useRef(0); // ctx.currentTime - position
   const bufCacheRef = useRef(new Map<string, AudioBuffer>());
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const rafRef = useRef(0);
+  // Tom/tempo: UM node compartilhado por todos os stems (sincronia por
+  // construção) e posição sempre em tempo MUSICAL (linha do tempo original):
+  // pos = startPos + (ctx.currentTime - startCtx) * tempo da âncora.
+  const effectRef = useRef<PitchTempoNode | null>(null);
+  const startCtxRef = useRef(0);
+  const startPosRef = useRef(0);
+  const anchorTempoRef = useRef(1);
+  const playbackTokenRef = useRef(0);
+  const positionRef = useRef(0);
+  positionRef.current = position;
+  const playingRef = useRef(false);
+  playingRef.current = playing;
 
   const fileId = file?.id ?? null;
 
@@ -140,6 +173,10 @@ export function PlayerPanel() {
   // duração da variante ativa (variantes com pitch/tempo têm duração própria)
   const duration = mode !== 'mixer' && activeData ? activeData.left.length / activeData.sampleRate : (file?.durationSec ?? 0);
 
+  // Tom/tempo atuais do arquivo (persistidos no projeto; 0/1,00x = bypass)
+  const pitchTempo: PitchTempo = clampPitchTempo(file?.pitchSemitones ?? 0, file?.tempoRate ?? 1);
+  const pitchTempoBypass = isPitchTempoBypass(pitchTempo);
+
   // trocou de arquivo → para tudo e volta ao original
   useEffect(() => {
     stopSources();
@@ -147,6 +184,7 @@ export function PlayerPanel() {
     setPosition(0);
     setMode('original');
     setSpecVariant('original');
+    setEffectFailed(null);
     bufCacheRef.current.clear();
      
   }, [fileId]);
@@ -199,10 +237,26 @@ export function PlayerPanel() {
     []
   );
 
+  /** Posição musical atual (segundos da linha do tempo original). */
+  const currentPosition = useCallback((): number => {
+    if (playingRef.current && ctxRef.current) {
+      const pos =
+        startPosRef.current + (ctxRef.current.currentTime - startCtxRef.current) * anchorTempoRef.current;
+      return Math.max(0, pos);
+    }
+    return positionRef.current;
+  }, []);
+
   const startPlayback = useCallback(
-    (offset: number, mixerOverride?: MixerState, modeOverride?: VariantKey | 'mixer') => {
+    async (
+      offset: number,
+      mixerOverride?: MixerState,
+      modeOverride?: VariantKey | 'mixer',
+      pitchTempoOverride?: PitchTempo
+    ) => {
       const mode = modeOverride ?? modeRef.current;
       if (!file) return;
+      const token = ++playbackTokenRef.current;
       if (!ctxRef.current) {
         ctxRef.current = new AudioContext();
         // Ganho mestre (volume geral) entre os stems e a saída
@@ -212,6 +266,36 @@ export function PlayerPanel() {
         masterGainRef.current.connect(ctxRef.current.destination);
       }
       const ctx = ctxRef.current;
+      const pt = clampPitchTempo(
+        pitchTempoOverride?.pitchSemitones ?? file.pitchSemitones ?? 0,
+        pitchTempoOverride?.tempoRate ?? file.tempoRate ?? 1
+      );
+
+      // Bypass total em 0 semitom + 1,00x: nem instancia o worklet.
+      // Fora do bypass, um único node compartilhado processa todos os stems.
+      let effect: PitchTempoNode | null = null;
+      let effectiveTempo = pt.tempoRate;
+      if (!isPitchTempoBypass(pt)) {
+        setPlaying(true); // feedback imediato enquanto o motor carrega
+        try {
+          if (!effectRef.current) {
+            effectRef.current = await createPitchTempoNode(ctx, pt);
+          } else {
+            effectRef.current.setParams(pt);
+          }
+          if (token !== playbackTokenRef.current) return; // pausou/trocou no meio
+          effect = effectRef.current;
+          setEffectFailed(null);
+        } catch (err) {
+          if (token !== playbackTokenRef.current) return;
+          const msg = err instanceof Error ? err.message : 'Motor de tom/tempo indisponível.';
+          effect = null;
+          effectiveTempo = 1; // sem o efeito, tempo via playbackRate mudaria o tom
+          setEffectFailed(msg);
+          addLog(`${msg} Tocando sem o efeito de tom/tempo.`, 'warn');
+        }
+      }
+
       void ctx.resume();
       stopSources();
 
@@ -223,6 +307,8 @@ export function PlayerPanel() {
         if (!buf) continue;
         const src = ctx.createBufferSource();
         src.buffer = buf;
+        // Tempo dirigido pela fonte; o node espelha e compensa o tom.
+        src.playbackRate.value = effectiveTempo;
         const g = ctx.createGain();
         let gainVal = 1;
         if (mode === 'mixer') {
@@ -231,19 +317,30 @@ export function PlayerPanel() {
           gainVal = m || (solo && solo !== v) ? 0 : (mx.gain[v] ?? 1);
         }
         g.gain.value = gainVal;
-        src.connect(g).connect(masterGainRef.current ?? ctx.destination);
+        if (effect) {
+          src.connect(g).connect(effect.node);
+        } else {
+          src.connect(g).connect(masterGainRef.current ?? ctx.destination);
+        }
         src.start(0, Math.min(offset, Math.max(0, buf.duration - 0.01)));
         nodes.push(src);
       }
-      if (!nodes.length) return;
+      if (!nodes.length) {
+        setPlaying(false);
+        return;
+      }
+      if (effect) effect.node.connect(masterGainRef.current ?? ctx.destination);
       sourcesRef.current = nodes;
-      startRef.current = ctx.currentTime - offset;
+      startPosRef.current = offset;
+      startCtxRef.current = ctx.currentTime;
+      anchorTempoRef.current = effectiveTempo;
       setPlaying(true);
 
       const bufDuration = Math.max(...nodes.map((n) => n.buffer?.duration ?? 0));
       const primary = nodes[0];
       primary.onended = () => {
-        const pos = ctx.currentTime - startRef.current;
+        const pos =
+          startPosRef.current + (ctx.currentTime - startCtxRef.current) * anchorTempoRef.current;
         if (pos >= bufDuration - 0.05) {
           setPlaying(false);
           setPosition(0);
@@ -252,28 +349,34 @@ export function PlayerPanel() {
 
       const tick = () => {
         if (!ctxRef.current) return;
-        const pos = ctxRef.current.currentTime - startRef.current;
+        const pos =
+          startPosRef.current +
+          (ctxRef.current.currentTime - startCtxRef.current) * anchorTempoRef.current;
         if (pos <= bufDuration) setPosition(Math.max(0, pos));
         rafRef.current = requestAnimationFrame(tick);
       };
       cancelAnimationFrame(rafRef.current);
       rafRef.current = requestAnimationFrame(tick);
     },
-    [file, getAudioBuffer, stemsForMode, mixer]
+    [file, getAudioBuffer, stemsForMode, mixer, addLog]
   );
 
   const togglePlay = () => {
     if (!file || file.status !== 'concluido') return;
     if (playing) {
+      playbackTokenRef.current++; // cancela um start ainda carregando o efeito
+      // Congela a posição musical exata do pause (o raf pode estar 1 frame atrás)
+      setPosition(Math.min(currentPosition(), duration));
       stopSources();
       setPlaying(false);
       cancelAnimationFrame(rafRef.current);
     } else {
-      startPlayback(position);
+      void startPlayback(position);
     }
   };
 
   const stopAll = () => {
+    playbackTokenRef.current++;
     stopSources();
     setPlaying(false);
     setPosition(0);
@@ -282,7 +385,7 @@ export function PlayerPanel() {
 
   const seek = (sec: number) => {
     setPosition(sec);
-    if (playing) startPlayback(sec);
+    if (playing) void startPlayback(sec);
   };
 
   const switchMode = (v: VariantKey | 'mixer') => {
@@ -290,8 +393,34 @@ export function PlayerPanel() {
     abPrevRef.current = null;
     setAbSide('a');
     // modeOverride: sem ele, o startPlayback lia o `mode` antigo do closure
-    // e reiniciava a variante anterior.
-    if (playing) startPlayback(position, undefined, v);
+    // e reiniciava a variante anterior. Posição musical preservada.
+    if (playing) void startPlayback(currentPosition(), undefined, v);
+  };
+
+  /**
+   * Aplica tom/tempo (controles do player): persiste no projeto e, se estiver
+   * tocando, atualiza ao vivo sem reiniciar — exceto ao entrar/sair do bypass,
+   * quando o grafo muda e a reprodução recomeça no mesmo ponto musical.
+   */
+  const applyPitchTempo = (nextPitch: number, nextTempo: number) => {
+    if (!file) return;
+    const next = clampPitchTempo(nextPitch, nextTempo);
+    const prev = clampPitchTempo(file.pitchSemitones ?? 0, file.tempoRate ?? 1);
+    setPitchTempo(file.id, next.pitchSemitones, next.tempoRate);
+    if (!playing) return;
+    const pos = Math.min(currentPosition(), duration);
+    const wasBypass = isPitchTempoBypass(prev);
+    const nowBypass = isPitchTempoBypass(next);
+    if (!wasBypass && !nowBypass && effectRef.current && sourcesRef.current.length && ctxRef.current) {
+      startPosRef.current = pos;
+      startCtxRef.current = ctxRef.current.currentTime;
+      anchorTempoRef.current = next.tempoRate;
+      for (const s of sourcesRef.current) s.playbackRate.value = next.tempoRate;
+      effectRef.current.setParams(next);
+      setPosition(pos);
+    } else {
+      void startPlayback(pos, undefined, undefined, next);
+    }
   };
 
   // Volume mestre ao vivo — aplica no GainNode sem recriar as fontes
@@ -347,6 +476,48 @@ export function PlayerPanel() {
     }
   };
 
+  /**
+   * Aplica tom/tempo aos stems que vão para a exportação (renderização
+   * offline com os mesmos parâmetros do preview). Bypass devolve os stems
+   * intactos. Retorna null se cancelado/falhou — nada é salvo nesse caso.
+   * O cancelamento é checado entre stems (um stem só não interrompe no meio).
+   */
+  const prepareExportStems = async (
+    f: FileItem,
+    stems: ExportStemInput[]
+  ): Promise<ExportStemInput[] | null> => {
+    const pt = clampPitchTempo(f.pitchSemitones ?? 0, f.tempoRate ?? 1);
+    if (isPitchTempoBypass(pt)) return stems;
+    renderCancelRef.current = false;
+    exportCancelRef.current = () => {
+      renderCancelRef.current = true;
+    };
+    setExporting({ pct: 0, label: 'Aplicando tom/tempo…' });
+    try {
+      const out: ExportStemInput[] = [];
+      for (let i = 0; i < stems.length; i++) {
+        if (renderCancelRef.current) {
+          addLog('Exportação cancelada — nenhum arquivo foi salvo.', 'warn');
+          return null;
+        }
+        setExporting({
+          pct: Math.round((i / stems.length) * 50),
+          label: `Aplicando tom/tempo (${pitchLabel(pt.pitchSemitones)}, ${tempoLabel(pt.tempoRate)}) ${i + 1}/${stems.length}…`,
+        });
+        const rendered = await renderPitchTempoOffline(
+          { left: stems[i].left, right: stems[i].right, sampleRate: stems[i].sampleRate },
+          pt
+        );
+        out.push({ ...stems[i], left: rendered.left, right: rendered.right });
+      }
+      return out;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      addLog(`Falha ao aplicar tom/tempo na exportação: ${msg}`, 'error');
+      return null;
+    }
+  };
+
   const downloadVariant = async (f: FileItem, v: VariantKey) => {
     const data = getVariantData(f, v);
     if (!data) {
@@ -354,24 +525,30 @@ export function PlayerPanel() {
       return;
     }
     const suffix = v === 'original' ? '' : `(${VARIANT_LABELS[v].toLowerCase()})`;
-    const name = `${baseName(f.name)}${suffix ? `_${suffix}` : ''}.${settings.format}`;
+    const ptSuffix = pitchTempoSuffix(clampPitchTempo(f.pitchSemitones ?? 0, f.tempoRate ?? 1));
+    const name = `${baseName(f.name)}${suffix ? `_${suffix}` : ''}${ptSuffix}.${settings.format}`;
     addLog(`Exportando "${name}" em segundo plano…`);
-    await runExport(
-      'single',
-      [{ entryName: name, left: data.left, right: data.right, sampleRate: data.sampleRate }],
-      [],
-      name
-    );
+    const prepared = await prepareExportStems(f, [
+      { entryName: name, left: data.left, right: data.right, sampleRate: data.sampleRate },
+    ]);
+    if (!prepared) {
+      setExporting(null);
+      exportCancelRef.current = null;
+      return;
+    }
+    await runExport('single', prepared, [], name);
   };
 
   const downloadZip = async (f: FileItem) => {
+    const pt = clampPitchTempo(f.pitchSemitones ?? 0, f.tempoRate ?? 1);
+    const ptSuffix = pitchTempoSuffix(pt);
     const stems: ExportStemInput[] = [];
     for (const v of f.available) {
       const data = getVariantData(f, v);
       if (!data) continue;
       const suffix = v === 'original' ? 'original' : VARIANT_LABELS[v].toLowerCase();
       stems.push({
-        entryName: `${baseName(f.name)}_${suffix}.${settings.format}`,
+        entryName: `${baseName(f.name)}_${suffix}${ptSuffix}.${settings.format}`,
         left: data.left,
         right: data.right,
         sampleRate: data.sampleRate,
@@ -381,11 +558,34 @@ export function PlayerPanel() {
       addLog('Nenhum stem disponível para montar o ZIP.', 'warn');
       return;
     }
-    // Legenda sincronizada acompanha o pacote, se existir
+    // Legenda sincronizada acompanha o pacote, se existir. Com o andamento
+    // alterado, os tempos da letra são reescalados para continuar sincronizados
+    // com o audio exportado.
     const doc = lyricsMap[f.id];
-    const extraFiles = doc && doc.lines.length ? [{ entryName: `${baseName(f.name)}.lrc`, text: toLrc(doc) }] : [];
+    const scaledDoc =
+      doc && pt.tempoRate !== 1
+        ? {
+            ...doc,
+            offset: doc.offset / pt.tempoRate,
+            lines: doc.lines.map((l) => ({
+              ...l,
+              t: l.t >= 0 ? l.t / pt.tempoRate : l.t,
+              words: l.words?.map((w) => ({ ...w, t: w.t / pt.tempoRate })),
+            })),
+          }
+        : doc;
+    const extraFiles =
+      scaledDoc && scaledDoc.lines.length
+        ? [{ entryName: `${baseName(f.name)}${ptSuffix}.lrc`, text: toLrc(scaledDoc) }]
+        : [];
     addLog(`Gerando ZIP com ${stems.length} stem(s) em segundo plano…`);
-    await runExport('zip', stems, extraFiles, `${baseName(f.name)}_stems.zip`);
+    const prepared = await prepareExportStems(f, stems);
+    if (!prepared) {
+      setExporting(null);
+      exportCancelRef.current = null;
+      return;
+    }
+    await runExport('zip', prepared, extraFiles, `${baseName(f.name)}_stems${ptSuffix}.zip`);
   };
 
   /** Exporta o "projeto" (.json): ajustes + letra sincronizada + metadados. */
@@ -649,6 +849,129 @@ export function PlayerPanel() {
             )}
           </div>
 
+          {/* tom e tempo (Fase 1) — vale para tocar e para baixar */}
+          <div className="space-y-3 rounded-md border border-[var(--line-strong)] bg-[var(--bg-elev2)] p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--text-4)]">
+                <Music2 className="size-3.5" /> Tom e tempo
+              </span>
+              {!pitchTempoBypass && (
+                <span className="text-[11px] text-[var(--text-5)]">
+                  duração no andamento: {fmtTime(adjustedDurationSec(duration, pitchTempo.tempoRate))}
+                </span>
+              )}
+              <div className="min-w-2 flex-1" />
+              <Hint label="Voltar ao tom e ao andamento originais">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 border-[var(--line-accent)] px-2.5 text-[11px] text-[var(--text-3)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]"
+                  onClick={() => applyPitchTempo(0, 1)}
+                  disabled={pitchTempoBypass}
+                  aria-label="Restaurar tom e tempo originais"
+                >
+                  <RotateCcw className="size-3" /> Original
+                </Button>
+              </Hint>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="w-14 shrink-0 text-[12px] text-[var(--text-4)]" id="pitch-label">Tom</span>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-8 shrink-0 text-[var(--text-4)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]"
+                onClick={() => applyPitchTempo(pitchTempo.pitchSemitones - 1, pitchTempo.tempoRate)}
+                disabled={pitchTempo.pitchSemitones <= PITCH_MIN}
+                aria-label="Baixar o tom em um semitom"
+              >
+                <Minus className="size-4" />
+              </Button>
+              <Slider
+                value={[pitchTempo.pitchSemitones]}
+                min={PITCH_MIN}
+                max={PITCH_MAX}
+                step={1}
+                onValueChange={([v]) => applyPitchTempo(v, pitchTempo.tempoRate)}
+                aria-label="Tom em semitons"
+                aria-labelledby="pitch-label"
+                className="min-w-0 flex-1 py-1 [&_[role=slider]]:border-[var(--accent)] [&_[role=slider]]:bg-[var(--accent)]"
+              />
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-8 shrink-0 text-[var(--text-4)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]"
+                onClick={() => applyPitchTempo(pitchTempo.pitchSemitones + 1, pitchTempo.tempoRate)}
+                disabled={pitchTempo.pitchSemitones >= PITCH_MAX}
+                aria-label="Subir o tom em um semitom"
+              >
+                <Plus className="size-4" />
+              </Button>
+              <span className="w-24 shrink-0 text-right font-mono text-[12px] tabular-nums text-[var(--text-2)]" aria-live="polite">
+                {pitchLabel(pitchTempo.pitchSemitones)}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="w-14 shrink-0 text-[12px] text-[var(--text-4)]" id="tempo-label">Tempo</span>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-8 shrink-0 text-[var(--text-4)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]"
+                onClick={() => applyPitchTempo(pitchTempo.pitchSemitones, pitchTempo.tempoRate - 0.01)}
+                disabled={pitchTempo.tempoRate <= TEMPO_MIN}
+                aria-label="Diminuir o andamento"
+              >
+                <Minus className="size-4" />
+              </Button>
+              <Slider
+                value={[pitchTempo.tempoRate]}
+                min={TEMPO_MIN}
+                max={TEMPO_MAX}
+                step={0.01}
+                onValueChange={([v]) => applyPitchTempo(pitchTempo.pitchSemitones, v)}
+                aria-label="Andamento (tempo) sem mudar o tom"
+                aria-labelledby="tempo-label"
+                className="min-w-0 flex-1 py-1 [&_[role=slider]]:border-[var(--accent)] [&_[role=slider]]:bg-[var(--accent)]"
+              />
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-8 shrink-0 text-[var(--text-4)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]"
+                onClick={() => applyPitchTempo(pitchTempo.pitchSemitones, pitchTempo.tempoRate + 0.01)}
+                disabled={pitchTempo.tempoRate >= TEMPO_MAX}
+                aria-label="Aumentar o andamento"
+              >
+                <Plus className="size-4" />
+              </Button>
+              <span className="w-24 shrink-0 text-right font-mono text-[12px] tabular-nums text-[var(--text-2)]" aria-live="polite">
+                {tempoLabel(pitchTempo.tempoRate)}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {TEMPO_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => applyPitchTempo(pitchTempo.pitchSemitones, preset)}
+                  aria-pressed={pitchTempo.tempoRate === preset}
+                  className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition ${pitchTempo.tempoRate === preset ? 'border-transparent bg-[var(--accent)] font-bold text-[var(--accent-fg)]' : 'border-[var(--line-accent)] bg-[var(--bg-elev2)] text-[var(--text-3)] hover:bg-[var(--bg-hover)]'}`}
+                >
+                  {tempoLabel(preset)}
+                </button>
+              ))}
+              <span className="ml-1 text-[11px] leading-snug text-[var(--text-5)]">
+                Vale ao tocar e ao baixar. Nos extremos (±6, 0,75×) podem aparecer artefatos.
+              </span>
+            </div>
+            {effectFailed && (
+              <p className="text-[11.5px] leading-snug text-[var(--warn)]" role="alert">
+                {effectFailed} O player está tocando sem o efeito; a exportação com tom/tempo também pode falhar neste navegador.
+              </p>
+            )}
+          </div>
+
           {/* mixer */}
           {mode === 'mixer' && mixerStems.length > 0 && (
             <div className="grid grid-cols-2 gap-2 rounded-md border border-[var(--line-strong)] bg-[var(--bg-elev2)] p-3 sm:grid-cols-4">
@@ -664,7 +987,7 @@ export function PlayerPanel() {
                           onClick={() => {
                             const next: MixerState = { ...mixer, muted: { ...mixer.muted, [v]: !mixer.muted[v] } };
                             setMixer(next);
-                            if (playing) startPlayback(position, next); // aplica na hora
+                            if (playing) void startPlayback(currentPosition(), next); // aplica na hora
                           }}
                           className={`rounded p-0.5 ${mixer.muted[v] ? 'text-[var(--danger)]' : 'text-[var(--text-5)] hover:text-[var(--text-2)]'}`}
                           aria-label={`Mudo ${VARIANT_LABELS[v]}`}
@@ -676,7 +999,7 @@ export function PlayerPanel() {
                           onClick={() => {
                             const next: MixerState = { ...mixer, solo: mixer.solo === v ? null : v };
                             setMixer(next);
-                            if (playing) startPlayback(position, next); // aplica na hora
+                            if (playing) void startPlayback(currentPosition(), next); // aplica na hora
                           }}
                           className={`rounded px-1 text-[10px] font-bold ${mixer.solo === v ? 'bg-[var(--warn)] text-[var(--accent-fg)]' : 'text-[var(--text-5)] hover:text-[var(--text-2)]'}`}
                           aria-label={`Solo ${VARIANT_LABELS[v]}`}
@@ -692,7 +1015,7 @@ export function PlayerPanel() {
                       step={0.05}
                       disabled={isMuted}
                       onValueChange={([val]) => setMixer((m) => ({ ...m, gain: { ...m.gain, [v]: val } }))}
-                      onValueCommit={() => { if (playing) startPlayback(position); }}
+                      onValueCommit={() => { if (playing) void startPlayback(currentPosition()); }}
                       className="[&_[role=slider]]:border-[var(--accent)] [&_[role=slider]]:bg-[var(--accent)]"
                     />
                   </div>
@@ -708,6 +1031,11 @@ export function PlayerPanel() {
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 flex items-center text-[11px] font-bold uppercase tracking-wider text-[var(--text-4)]">
                   <Save className="mr-1 size-3.5" /> Baixar ({settings.format.toUpperCase()})
+                  {!pitchTempoBypass && (
+                    <span className="ml-1 normal-case tracking-normal text-[var(--accent)]">
+                      · {pitchLabel(pitchTempo.pitchSemitones)}, {tempoLabel(pitchTempo.tempoRate)}
+                    </span>
+                  )}
                 </span>
                 {file.available.map((v) => (
                   <Hint key={v} label={`Baixar ${VARIANT_LABELS[v]} em ${settings.format.toUpperCase()}${settings.format === 'mp3' ? ` ${settings.mp3Kbps} kbps` : ' 16 bits'} — gera em segundo plano, sem travar a tela`}>
@@ -794,7 +1122,7 @@ export function PlayerPanel() {
         {/* ------------------------------------------------ FERRAMENTAS */}
         <TabsContent value="tools" className="mt-0 space-y-4 p-3">
           <p className="text-[12px] leading-snug text-[var(--text-4)]">
-            Ferramentas aplicadas sobre <strong className="text-[var(--text-2)]">{mode === 'mixer' ? 'Original' : VARIANT_LABELS[mode as VariantKey]}</strong> — o resultado vira uma nova variante “Personalizada” tocável e baixável.
+            Ferramentas aplicadas sobre <strong className="text-[var(--text-2)]">{mode === 'mixer' ? 'Original' : VARIANT_LABELS[mode as VariantKey]}</strong> — o resultado vira uma nova variante “Personalizada” tocável e baixável. Para cantar em outro tom/andamento sem criar variante, use <strong className="text-[var(--text-2)]">Tom e tempo</strong> na aba Player.
           </p>
           <div>
             <div className="mb-1 flex items-center justify-between text-[12px] text-[var(--text-4)]">

@@ -30,6 +30,7 @@ trocar o modelo. Não presuma que os pesos são MIT.
 | [Whisper](https://github.com/openai/whisper) (OpenAI) | Transcrição de letras (código e pesos) | MIT |
 | `onnx-community/whisper-*_timestamped` (Hugging Face) | Exports ONNX do Whisper baixados pelo navegador | Apache-2.0 (model cards) |
 | `@breezystack/lamejs` | Codificação MP3 na exportação | LGPL-3.0 |
+| [`@soundtouchjs/audio-worklet`](https://github.com/cutterbl/SoundTouchJS) 2.1.1 (Steve 'Cutter' Blades) | Tom (pitch) e tempo no player e na exportação, via AudioWorklet; carregado sob demanda, sem modificações | MPL-2.0 |
 | `jszip` | Exportação em lote (.zip) | MIT ou GPL-3.0-or-later (usado sob a opção MIT) |
 | Fontes Geist e Geist Mono (Vercel) | Tipografia, via `next/font` (self-hosted no build) | SIL Open Font License 1.1 (OFL-1.1) |
 
