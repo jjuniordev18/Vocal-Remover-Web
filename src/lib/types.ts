@@ -97,15 +97,24 @@ export const DEFAULT_SETTINGS: Settings = {
   persistProjects: true,
 };
 
-/** Chaves que afetam o resultado da separação (mudou → reprocura os arquivos concluídos). */
+/** Chaves que afetam o resultado da separação (mudou → reprocura os arquivos concluídos).
+ *  Fora da lista de propósito:
+ *  - 'karaokeIntensity': o karaokê é derivado sob demanda em ensureVariant
+ *    (studio-store) a partir dos stems já separados, regenerando quando a
+ *    intensidade muda (karaokeCachedAt) — reprocessar a separação inteira a
+ *    cada tick do slider era desperdício.
+ *  - 'gpu': só troca o execution provider (WebGPU × WASM), não o resultado;
+ *    vale a partir do próximo processamento manual. */
 export const SEPARATION_KEYS: ReadonlyArray<keyof Settings> = [
-  'engine', 'gpu', 'segmentSize', 'overlapPct', 'shifts', 'sampleMode',
-  'onlyVocals', 'onlyInstrumental', 'fourStems', 'karaoke', 'karaokeIntensity',
+  'engine', 'segmentSize', 'overlapPct', 'shifts', 'sampleMode',
+  'onlyVocals', 'onlyInstrumental', 'fourStems', 'karaoke',
   'gainDb', 'normalize', 'artifactFilter', 'ensemble',
 ];
 
+/** Revisão fixada (não usar `main`): garante que o arquivo baixado é o mesmo
+ *  já validado (tamanho em MODEL_EXPECTED_BYTES) e não muda sob os pés do app. */
 export const MODEL_URL =
-  'https://huggingface.co/timcsy/demucs-web-onnx/resolve/main/htdemucs_embedded.onnx';
+  'https://huggingface.co/timcsy/demucs-web-onnx/resolve/92e33df61cfc9eb820272aaa62d2ef6dcf4d950d/htdemucs_embedded.onnx';
 export const MODEL_SIZE_MB = 164;
 /** Tamanho exato do htdemucs_embedded.onnx publicado (X-Linked-Size do HF).
  *  Usado para validar o cache legado (sem metadados de integridade). */

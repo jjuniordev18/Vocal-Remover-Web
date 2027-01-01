@@ -243,6 +243,11 @@ export default function Home() {
           <p className="mt-3 text-center text-[11.5px] leading-relaxed text-[var(--text-5)]">
             Separação de vozes com IA local · ONNX Runtime Web + HTDemucs · transcrição de letras com Whisper · nenhum áudio sai do seu dispositivo.
           </p>
+          <p className="mx-auto mt-1.5 max-w-2xl text-center text-[11px] leading-relaxed text-[var(--text-5)]">
+            O áudio nunca é enviado para servidores. O que o navegador baixa de fora é só o modelo de IA
+            (~164 MB, do Hugging Face), o motor WASM (do jsDelivr) e, se você usar a transcrição de letras,
+            o modelo Whisper — tudo fica em cache no seu navegador para os próximos usos.
+          </p>
         </div>
       </footer>
 

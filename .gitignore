@@ -52,3 +52,10 @@ prompt
 server.log
 # Skills directory
 /skills/
+# artefatos locais / de template — nunca versionar
+/upload/
+/db/
+/tool-results/
+.zscripts/*.pid
+.zscripts/*.log
+scripts/*.png

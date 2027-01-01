@@ -5,11 +5,10 @@ import { useStudio, APP_BUILD } from '@/lib/studio-store';
 import type { FileItem, VariantKey } from '@/lib/types';
 import { VARIANT_COLORS, VARIANT_LABELS, fmtTime, fmtBytes } from '@/lib/types';
 import { projectsUsage } from '@/lib/project-db';
-import { encodeWavBlob } from '@/lib/audio/decode';
-import { encodeMp3Blob } from '@/lib/audio/mp3';
 import { dspKaraoke } from '@/lib/audio/dsp';
 import { pitchShift, timeStretch, resampleSpeed } from '@/lib/audio/pitch';
-import { saveBlob } from '@/lib/save';
+import { saveBlob, sanitizeFileName } from '@/lib/save';
+import { startExport, ExportCancelledError, type ExportStemInput } from '@/lib/export-client';
 import { buildProject } from '@/lib/project';
 import type { LyricDoc } from '@/lib/lyrics';
 import { activeLineIndex, toLrc } from '@/lib/lyrics';
@@ -22,14 +21,16 @@ import { Slider } from '@/components/ui/slider';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
-  Play, Pause, Square, Download, FileArchive, Volume1, Volume2, VolumeX, Minus, Plus, Headphones, FlipHorizontal2, Gauge, Save, Waves, Captions, ArrowLeftRight, FolderOutput, Database, Trash2, Sparkles,
+  Play, Pause, Square, Download, FileArchive, Volume1, Volume2, VolumeX, Minus, Plus, Headphones, FlipHorizontal2, Gauge, Save, Waves, Captions, ArrowLeftRight, FolderOutput, Database, Trash2, Sparkles, X,
 } from 'lucide-react';
 import { Hint } from './hint';
 
 // ------------------------------------------------------------------ utils
 
+/** Nome base seguro p/ exportar: tira a extensão e sanitiza (fallback "audio"). */
 function baseName(name: string): string {
-  return name.replace(/\.[^.]+$/, '');
+  // Limita a base para sobrar espaço p/ sufixo do stem + extensão sem truncar.
+  return sanitizeFileName(name.replace(/\.[^.]+$/, '')).slice(0, 100).replace(/[\s.-]+$/, '') || 'audio';
 }
 
 // ------------------------------------------------------------------ player
@@ -59,7 +60,9 @@ export function PlayerPanel() {
   const [pitch, setPitch] = useState(0);
   const [speed, setSpeed] = useState(100);
   const [speedPreserve, setSpeedPreserve] = useState(true);
-  const [zipping, setZipping] = useState(false);
+  // Exportação em segundo plano (Web Worker): progresso real + cancelamento.
+  const [exporting, setExporting] = useState<{ label: string; pct: number } | null>(null);
+  const exportCancelRef = useRef<(() => void) | null>(null);
 
   // Comparação A/B real: um clique alterna entre a variante escolhida (A) e o
   // Original (B) no mesmo ponto da música — posição e estado de reprodução
@@ -306,55 +309,96 @@ export function PlayerPanel() {
     return ensureVariant(f.id, v, settings.karaokeIntensity) ?? f.variants[v] ?? null;
   };
 
+  /**
+   * Roda uma exportação no Web Worker (MP3/WAV/ZIP sem congelar a UI), salva o
+   * resultado e loga o nome final. Erros e cancelamento viram log em português.
+   */
+  const runExport = async (
+    kind: 'single' | 'zip',
+    stems: ExportStemInput[],
+    extraFiles: Array<{ entryName: string; text: string }>,
+    saveName: string
+  ) => {
+    if (exporting) return; // já exportando — botões também ficam desabilitados
+    const job = startExport({
+      kind,
+      format: settings.format,
+      mp3Kbps: settings.mp3Kbps,
+      stems,
+      extraFiles,
+      onProgress: (pct, label) => setExporting({ pct, label }),
+    });
+    exportCancelRef.current = job.cancel;
+    setExporting({ pct: 0, label: 'Preparando a exportação…' });
+    try {
+      const blob = await job.promise;
+      const savedName = await saveBlob(blob, saveName);
+      addLog(`"${savedName}" salvo.`, 'ok');
+    } catch (err) {
+      if (err instanceof ExportCancelledError) {
+        addLog('Exportação cancelada — nenhum arquivo foi salvo.', 'warn');
+      } else {
+        const msg = err instanceof Error ? err.message : String(err);
+        addLog(`Falha ao exportar "${saveName}": ${msg}`, 'error');
+      }
+    } finally {
+      exportCancelRef.current = null;
+      setExporting(null);
+    }
+  };
+
   const downloadVariant = async (f: FileItem, v: VariantKey) => {
     const data = getVariantData(f, v);
-    if (!data) return;
-    const suffix = v === 'original' ? '' : `(${VARIANT_LABELS[v].toLowerCase()})`;
-    const name = `${baseName(f.name)}${suffix ? `_${suffix}` : ''}`;
-    addLog(`Exportando "${name}.${settings.format}"…`);
-    if (settings.format === 'mp3') {
-      const blob = encodeMp3Blob(data.left, data.right, data.sampleRate, settings.mp3Kbps);
-      await saveBlob(blob, `${name}.mp3`);
-    } else {
-      const blob = encodeWavBlob([data.left, data.right], data.sampleRate);
-      await saveBlob(blob, `${name}.wav`);
+    if (!data) {
+      addLog(`A variante "${VARIANT_LABELS[v]}" ainda não está disponível para baixar.`, 'warn');
+      return;
     }
-    addLog(`"${name}.${settings.format}" salvo.`, 'ok');
+    const suffix = v === 'original' ? '' : `(${VARIANT_LABELS[v].toLowerCase()})`;
+    const name = `${baseName(f.name)}${suffix ? `_${suffix}` : ''}.${settings.format}`;
+    addLog(`Exportando "${name}" em segundo plano…`);
+    await runExport(
+      'single',
+      [{ entryName: name, left: data.left, right: data.right, sampleRate: data.sampleRate }],
+      [],
+      name
+    );
   };
 
   const downloadZip = async (f: FileItem) => {
-    setZipping(true);
-    try {
-      const JSZip = (await import('jszip')).default;
-      const zip = new JSZip();
-      for (const v of f.available) {
-        const data = getVariantData(f, v);
-        if (!data) continue;
-        const suffix = v === 'original' ? 'original' : VARIANT_LABELS[v].toLowerCase();
-        if (settings.format === 'mp3') {
-          zip.file(`${baseName(f.name)}_${suffix}.mp3`, encodeMp3Blob(data.left, data.right, data.sampleRate, settings.mp3Kbps));
-        } else {
-          zip.file(`${baseName(f.name)}_${suffix}.wav`, encodeWavBlob([data.left, data.right], data.sampleRate));
-        }
-      }
-      addLog('Gerando ZIP com todos os stems…');
-      // Legenda sincronizada acompanha o pacote, se existir
-      const doc = lyricsMap[f.id];
-      if (doc && doc.lines.length) zip.file(`${baseName(f.name)}.lrc`, toLrc(doc));
-      const blob = await zip.generateAsync({ type: 'blob' });
-      await saveBlob(blob, `${baseName(f.name)}_stems.zip`);
-      addLog('ZIP salvo.', 'ok');
-    } finally {
-      setZipping(false);
+    const stems: ExportStemInput[] = [];
+    for (const v of f.available) {
+      const data = getVariantData(f, v);
+      if (!data) continue;
+      const suffix = v === 'original' ? 'original' : VARIANT_LABELS[v].toLowerCase();
+      stems.push({
+        entryName: `${baseName(f.name)}_${suffix}.${settings.format}`,
+        left: data.left,
+        right: data.right,
+        sampleRate: data.sampleRate,
+      });
     }
+    if (!stems.length) {
+      addLog('Nenhum stem disponível para montar o ZIP.', 'warn');
+      return;
+    }
+    // Legenda sincronizada acompanha o pacote, se existir
+    const doc = lyricsMap[f.id];
+    const extraFiles = doc && doc.lines.length ? [{ entryName: `${baseName(f.name)}.lrc`, text: toLrc(doc) }] : [];
+    addLog(`Gerando ZIP com ${stems.length} stem(s) em segundo plano…`);
+    await runExport('zip', stems, extraFiles, `${baseName(f.name)}_stems.zip`);
   };
 
   /** Exporta o "projeto" (.json): ajustes + letra sincronizada + metadados. */
   const downloadProject = async (f: FileItem) => {
-    const proj = buildProject({ version: APP_BUILD, file: f, settings, lyrics: lyricsMap[f.id] });
-    const blob = new Blob([JSON.stringify(proj, null, 2)], { type: 'application/json' });
-    await saveBlob(blob, `${baseName(f.name)}.vrwproj.json`);
-    addLog(`Projeto exportado: "${baseName(f.name)}.vrwproj.json" (ajustes${proj.lyrics ? ' + letra' : ''}). Reimporte na fila para reaplicar.`, 'ok');
+    try {
+      const proj = buildProject({ version: APP_BUILD, file: f, settings, lyrics: lyricsMap[f.id] });
+      const blob = new Blob([JSON.stringify(proj, null, 2)], { type: 'application/json' });
+      const savedName = await saveBlob(blob, `${baseName(f.name)}.vrwproj.json`);
+      addLog(`Projeto exportado: "${savedName}" (ajustes${proj.lyrics ? ' + letra' : ''}). Reimporte na fila para reaplicar.`, 'ok');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      addLog(`Falha ao exportar o projeto: ${msg}`, 'error');
+    }
   };
 
   // ---------------------------------------------------------------- render helpers
@@ -660,27 +704,61 @@ export function PlayerPanel() {
 
           {/* downloads */}
           {done && (
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--line)] pt-3">
-              <span className="mr-1 flex items-center text-[11px] font-bold uppercase tracking-wider text-[var(--text-4)]">
-                <Save className="mr-1 size-3.5" /> Baixar ({settings.format.toUpperCase()})
-              </span>
-              {file.available.map((v) => (
-                <Hint key={v} label={`Baixar ${VARIANT_LABELS[v]} em ${settings.format.toUpperCase()}${settings.format === 'mp3' ? ` ${settings.mp3Kbps} kbps` : ' 16 bits'}`}>
-                  <Button size="sm" variant="outline" className="h-7 border-[var(--line-accent)] bg-[var(--bg-elev2)] px-2.5 text-[11px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => void downloadVariant(file, v)}>
-                    <Download className="size-3" /> {VARIANT_LABELS[v]}
+            <div className="border-t border-[var(--line)] pt-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 flex items-center text-[11px] font-bold uppercase tracking-wider text-[var(--text-4)]">
+                  <Save className="mr-1 size-3.5" /> Baixar ({settings.format.toUpperCase()})
+                </span>
+                {file.available.map((v) => (
+                  <Hint key={v} label={`Baixar ${VARIANT_LABELS[v]} em ${settings.format.toUpperCase()}${settings.format === 'mp3' ? ` ${settings.mp3Kbps} kbps` : ' 16 bits'} — gera em segundo plano, sem travar a tela`}>
+                    <Button size="sm" variant="outline" className="h-7 border-[var(--line-accent)] bg-[var(--bg-elev2)] px-2.5 text-[11px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => void downloadVariant(file, v)} disabled={exporting !== null}>
+                      <Download className="size-3" /> {VARIANT_LABELS[v]}
+                    </Button>
+                  </Hint>
+                ))}
+                <Hint label="Gera um ZIP com todos os stems disponíveis (e a legenda .lrc, se houver letra) em segundo plano, sem travar a tela">
+                  <Button size="sm" variant="outline" className="ml-auto h-7 border-[var(--accent)]/40 px-2.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/10" onClick={() => void downloadZip(file)} disabled={exporting !== null}>
+                    <FileArchive className="size-3" /> Baixar tudo (ZIP)
                   </Button>
                 </Hint>
-              ))}
-              <Hint label="Gera um ZIP com todos os stems disponíveis (e a legenda .lrc, se houver letra)">
-                <Button size="sm" variant="outline" className="ml-auto h-7 border-[var(--accent)]/40 px-2.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent)]/10" onClick={() => void downloadZip(file)} disabled={zipping}>
-                  <FileArchive className="size-3" /> {zipping ? 'Gerando…' : 'Baixar tudo (ZIP)'}
-                </Button>
-              </Hint>
-              <Hint label="Exporta os ajustes + letra sincronizada como projeto (.json) para reaproveitar depois">
-                <Button size="sm" variant="outline" className="h-7 border-[var(--line-accent)] px-2.5 text-[11px] text-[var(--text-3)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => void downloadProject(file)}>
-                  <FolderOutput className="size-3" /> Projeto (.json)
-                </Button>
-              </Hint>
+                <Hint label="Exporta os ajustes + letra sincronizada como projeto (.json) para reaproveitar depois">
+                  <Button size="sm" variant="outline" className="h-7 border-[var(--line-accent)] px-2.5 text-[11px] text-[var(--text-3)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => void downloadProject(file)} disabled={exporting !== null}>
+                    <FolderOutput className="size-3" /> Projeto (.json)
+                  </Button>
+                </Hint>
+              </div>
+              {/* progresso da exportação em segundo plano + cancelar */}
+              {exporting && (
+                <div className="mt-2 flex items-center gap-2">
+                  <div
+                    role="progressbar"
+                    aria-label="Progresso da exportação"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={exporting.pct}
+                    aria-valuetext={`${exporting.label} ${exporting.pct}%`}
+                    className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--bg-elev2)]"
+                  >
+                    <div
+                      className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-150"
+                      style={{ width: `${exporting.pct}%` }}
+                    />
+                  </div>
+                  <span className="min-w-0 truncate text-[11px] text-[var(--text-4)]" aria-live="polite">
+                    {exporting.label}
+                  </span>
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-3)]">{exporting.pct}%</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 shrink-0 border-[var(--line-accent)] px-2.5 text-[11px] text-[var(--text-3)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)]"
+                    onClick={() => exportCancelRef.current?.()}
+                    aria-label="Cancelar a exportação em andamento"
+                  >
+                    <X className="size-3" /> Cancelar
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </TabsContent>

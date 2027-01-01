@@ -63,20 +63,38 @@ export function buffersToWavFile(left: Float32Array, right: Float32Array, sample
   return new File([blob], name, { type: 'audio/wav' });
 }
 
-/** Codifica 2 canais Float32 em WAV PCM 16 bits. */
-export function encodeWavBlob(channels: Float32Array[], sampleRate: number): Blob {
-  const numCh = channels.length;
-  const len = channels[0].length;
-  const bytesPerSample = 2;
-  const blockAlign = numCh * bytesPerSample;
-  const dataSize = len * blockAlign;
-  const buffer = new ArrayBuffer(44 + dataSize);
-  const view = new DataView(buffer);
+/**
+ * Ganchos dos encoders em blocos (WAV aqui, MP3 em ./mp3): progresso real por
+ * amostras processadas e cancelamento checado entre blocos. Os encoders cedem
+ * o event loop periodicamente (await), então num Web Worker a mensagem de
+ * cancelar é recebida e a flag é vista no bloco seguinte.
+ */
+export interface EncodeHooks {
+  /** fração 0..1 de amostras já codificadas */
+  onProgress?: (fraction: number) => void;
+  isCancelled?: () => boolean;
+}
 
+/** Lançado pelos encoders em blocos quando o cancelamento é detectado. */
+export class EncodeCancelledError extends Error {
+  constructor() {
+    super('Exportação cancelada.');
+    this.name = 'EncodeCancelledError';
+  }
+}
+
+/** Cede o event loop — permite receber "cancelar" e pintar progresso. */
+export function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function wavHeaderView(buffer: ArrayBuffer, numCh: number, len: number, sampleRate: number): DataView {
+  const blockAlign = numCh * 2;
+  const dataSize = len * blockAlign;
+  const view = new DataView(buffer);
   const writeStr = (off: number, s: string) => {
     for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
   };
-
   writeStr(0, 'RIFF');
   view.setUint32(4, 36 + dataSize, true);
   writeStr(8, 'WAVE');
@@ -90,9 +108,13 @@ export function encodeWavBlob(channels: Float32Array[], sampleRate: number): Blo
   view.setUint16(34, 16, true);
   writeStr(36, 'data');
   view.setUint32(40, dataSize, true);
+  return view;
+}
 
-  let off = 44;
-  for (let i = 0; i < len; i++) {
+function writeWavSamples(view: DataView, channels: Float32Array[], from: number, to: number): void {
+  const numCh = channels.length;
+  let off = 44 + from * numCh * 2;
+  for (let i = from; i < to; i++) {
     for (let c = 0; c < numCh; c++) {
       let s = channels[c][i];
       s = Math.max(-1, Math.min(1, s));
@@ -100,7 +122,44 @@ export function encodeWavBlob(channels: Float32Array[], sampleRate: number): Blo
       off += 2;
     }
   }
+}
+
+/** Codifica 2 canais Float32 em WAV PCM 16 bits. */
+export function encodeWavBlob(channels: Float32Array[], sampleRate: number): Blob {
+  const numCh = channels.length;
+  const len = channels[0].length;
+  const buffer = new ArrayBuffer(44 + len * numCh * 2);
+  const view = wavHeaderView(buffer, numCh, len, sampleRate);
+  writeWavSamples(view, channels, 0, len);
   return new Blob([buffer], { type: 'audio/wav' });
+}
+
+/**
+ * WAV PCM 16 bits em blocos, devolvendo ArrayBuffer (transferível do worker
+ * para a thread principal). Reporta progresso e respeita cancelamento entre
+ * blocos. Este módulo não usa window/AudioContext no topo, então pode ser
+ * importado dentro de um Web Worker.
+ */
+export async function encodeWavArrayBuffer(
+  channels: Float32Array[],
+  sampleRate: number,
+  hooks: EncodeHooks = {}
+): Promise<ArrayBuffer> {
+  const numCh = channels.length;
+  const len = channels[0]?.length ?? 0;
+  if (numCh === 0 || len === 0) throw new Error('Áudio vazio — nada para exportar em WAV.');
+  const buffer = new ArrayBuffer(44 + len * numCh * 2);
+  const view = wavHeaderView(buffer, numCh, len, sampleRate);
+
+  const BLOCK = 262_144; // ~6 s de áudio por bloco a 44,1 kHz
+  for (let from = 0; from < len; from += BLOCK) {
+    if (hooks.isCancelled?.()) throw new EncodeCancelledError();
+    writeWavSamples(view, channels, from, Math.min(len, from + BLOCK));
+    hooks.onProgress?.(Math.min(1, (from + BLOCK) / len));
+    if (from + BLOCK < len) await yieldToEventLoop();
+  }
+  if (hooks.isCancelled?.()) throw new EncodeCancelledError();
+  return buffer;
 }
 
 /** Gera 12 s de tom de demonstração: voz central com vibrato + backing em lados opostos + baixo central + percussão. */
