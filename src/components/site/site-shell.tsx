@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { AudioLines } from "lucide-react";
 import { BRAND, SITE_NAME } from "@/lib/site";
+import { ONDA_ESTUDIO } from "@/lib/landing-images";
 
 const NAV = [
   { href: "/#como-funciona", label: "Como funciona" },
@@ -91,7 +92,17 @@ export function SiteFooter() {
 /** Casca das páginas públicas (landing e institucionais), na identidade grafite/laranja. */
 export function SiteShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-screen flex-col" style={{ backgroundColor: BRAND.graphite, color: BRAND.cream }}>
+    <div className="relative isolate flex min-h-screen flex-col overflow-x-clip" style={{ backgroundColor: BRAND.graphite, color: BRAND.cream }}>
+      {/* Mesma linguagem do estúdio: onda integrada de página inteira
+          atrás do conteúdo, com véu grafite forte (discreta nas
+          institucionais; as faixas da landing têm as próprias ondas). */}
+      <div
+        aria-hidden
+        className="pointer-events-none fixed inset-0 -z-10 bg-cover bg-center"
+        style={{
+          backgroundImage: `linear-gradient(180deg, rgba(38,34,31,0.94) 0%, rgba(38,34,31,0.9) 45%, rgba(38,34,31,0.96) 100%), url(${ONDA_ESTUDIO})`,
+        }}
+      />
       <SiteHeader />
       <main className="flex-1">{children}</main>
       <SiteFooter />

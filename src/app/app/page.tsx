@@ -17,6 +17,7 @@ import {
 import { AudioLines, ArrowLeft, Download, GraduationCap, Info, UploadCloud, ShieldCheck, Cpu, Mic2, ArrowLeftRight, SlidersHorizontal } from 'lucide-react';
 import { PwaRegister, PwaInstallButton } from '@/components/uvr/pwa-register';
 import { Hint } from '@/components/uvr/hint';
+import { ONDA_ESTUDIO } from '@/lib/landing-images';
 import { useReveal } from '@/hooks/use-reveal';
 
 /** Barra de progresso de leitura no rodapé do header (estilo ScrollTrigger). */
@@ -148,7 +149,15 @@ export default function Home() {
   }, [addFiles]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--bg-base)] text-[var(--text-1)]">
+    <div className="relative isolate flex min-h-screen flex-col overflow-x-clip bg-[var(--bg-base)] text-[var(--text-1)]">
+      {/* Fundo integrado de página inteira: onda de Gomes fixa atrás dos
+          cards, com véu forte por tema (--studio-veil) para manter texto,
+          controles e sliders legíveis. Sem backdrop-filter (GPU integrada). */}
+      <div
+        aria-hidden
+        className="pointer-events-none fixed inset-0 -z-10 bg-cover bg-center"
+        style={{ backgroundImage: `var(--studio-veil), url(${ONDA_ESTUDIO})` }}
+      />
       {/* HEADER */}
       <header className="sticky top-0 z-40 border-b border-[var(--line)] bg-[var(--bg-base)]/85 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:gap-3">
@@ -235,7 +244,7 @@ export default function Home() {
       </main>
 
       {/* FOOTER */}
-      <footer className="mt-auto border-t border-[var(--line)] bg-[var(--bg-deep)]">
+      <footer className="mt-auto border-t border-[var(--line)] bg-[var(--bg-deep)]/85">
         <div className="mx-auto max-w-6xl px-4 py-5">
           <div className="flex flex-col items-center gap-3 sm:flex-row sm:justify-between">
             <div className="flex items-center gap-2">

@@ -133,7 +133,7 @@
   --bg-elev: #1e1f2b;
   --bg-elev2: #1b1d29;
   --bg-inset: #161722;
-  --bg-surface: #232532;
+  --bg-surface: rgba(35, 37, 50, 0.88);
   --bg-hover: #262939;
   --bg-hover2: #282b3c;
   --bg-active: #2f3247;
@@ -160,6 +160,8 @@
   --karaoke-rest: #63667c;
   --hero-img-o: 0.62;
   --hero-veil: linear-gradient(180deg, rgba(23, 24, 33, 0.82) 0%, rgba(23, 24, 33, 0.58) 45%, rgba(23, 24, 33, 0.96) 100%);
+  /* Véu do fundo integrado do estúdio (ONDA_ESTUDIO atrás dos cards) */
+  --studio-veil: linear-gradient(180deg, rgba(20, 21, 31, 0.9) 0%, rgba(20, 21, 31, 0.8) 40%, rgba(20, 21, 31, 0.93) 100%);
   --scroll-thumb: #2f3247;
   --scroll-thumb-hover: #454a68;
 }
@@ -171,7 +173,7 @@
   --bg-elev: #f7f8f4;
   --bg-elev2: #eff0ea;
   --bg-inset: #e7e9e2;
-  --bg-surface: #f2f3ee;
+  --bg-surface: rgba(242, 243, 238, 0.9);
   --bg-hover: #e8eae2;
   --bg-hover2: #e1e4da;
   --bg-active: #d9dcd1;
@@ -198,6 +200,7 @@
   --karaoke-rest: #a9b0a0;
   --hero-img-o: 0.26;
   --hero-veil: linear-gradient(180deg, rgba(237, 238, 233, 0.9) 0%, rgba(237, 238, 233, 0.84) 45%, rgba(237, 238, 233, 0.98) 100%);
+  --studio-veil: linear-gradient(180deg, rgba(237, 238, 233, 0.94) 0%, rgba(237, 238, 233, 0.9) 40%, rgba(237, 238, 233, 0.96) 100%);
   --scroll-thumb: #c0c5b6;
   --scroll-thumb-hover: #97a08c;
 }
@@ -208,7 +211,7 @@
   --bg-elev: #0b0b10;
   --bg-elev2: #08080c;
   --bg-inset: #060609;
-  --bg-surface: #0e0e14;
+  --bg-surface: rgba(14, 14, 20, 0.92);
   --bg-hover: #16161d;
   --bg-hover2: #1a1a22;
   --bg-active: #20202a;
@@ -235,6 +238,7 @@
   --karaoke-rest: #4a4e62;
   --hero-img-o: 0.5;
   --hero-veil: linear-gradient(180deg, rgba(0, 0, 0, 0.86) 0%, rgba(0, 0, 0, 0.66) 45%, rgba(0, 0, 0, 0.97) 100%);
+  --studio-veil: linear-gradient(180deg, rgba(0, 0, 0, 0.93) 0%, rgba(0, 0, 0, 0.86) 40%, rgba(0, 0, 0, 0.96) 100%);
   --scroll-thumb: #1e1e28;
   --scroll-thumb-hover: #2d2d3a;
 }
@@ -245,7 +249,7 @@
   --bg-elev: #12201a;
   --bg-elev2: #0f1b16;
   --bg-inset: #0b1612;
-  --bg-surface: #152420;
+  --bg-surface: rgba(21, 36, 32, 0.88);
   --bg-hover: #1b2f27;
   --bg-hover2: #1f362c;
   --bg-active: #254134;
@@ -272,6 +276,7 @@
   --karaoke-rest: #4e6b60;
   --hero-img-o: 0.5;
   --hero-veil: linear-gradient(180deg, rgba(12, 20, 17, 0.86) 0%, rgba(12, 20, 17, 0.6) 45%, rgba(12, 20, 17, 0.97) 100%);
+  --studio-veil: linear-gradient(180deg, rgba(10, 17, 14, 0.9) 0%, rgba(10, 17, 14, 0.8) 40%, rgba(10, 17, 14, 0.93) 100%);
   --scroll-thumb: #1e3229;
   --scroll-thumb-hover: #2f5244;
 }

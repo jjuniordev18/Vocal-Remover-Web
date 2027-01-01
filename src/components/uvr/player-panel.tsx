@@ -30,6 +30,7 @@ import {
 import type { LyricDoc } from '@/lib/lyrics';
 import { activeLineIndex, toLrc } from '@/lib/lyrics';
 import { Waveform, usePeaks } from './waveform';
+import { ONDA_AZUL } from '@/lib/landing-images';
 import { Spectrogram } from './spectrogram';
 import { LyricsPanel } from './lyrics-panel';
 import { Button } from '@/components/ui/button';
@@ -672,8 +673,15 @@ export function PlayerPanel() {
       { n: '3', text: 'Ouça os stems, mixe e baixe em WAV ou MP3.' },
     ];
     return (
-      <div className="rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)] p-6">
-        <div className="flex flex-col items-center text-center">
+      <div
+        className="relative overflow-hidden rounded-lg border border-[var(--line-strong)] bg-cover bg-center p-6"
+        style={{
+          // Acento ONDA_AZUL integrado ao card, com véu do tema por cima
+          // para o texto continuar legível nos temas claro e escuro.
+          backgroundImage: `var(--studio-veil), url(${ONDA_AZUL})`,
+        }}
+      >
+        <div className="relative flex flex-col items-center text-center">
           <Waves className="mb-2 size-9 text-[var(--line-accent)]" />
           <p className="text-[14px] font-semibold text-[var(--text-2)]">Player vazio — selecione um arquivo na fila</p>
           <p className="mt-0.5 text-[12px] text-[var(--text-5)]">Depois de processar, troque entre Original / Vozes / Instrumental ao vivo.</p>
@@ -685,7 +693,7 @@ export function PlayerPanel() {
             <Sparkles className="size-3.5" /> Gerar tom de demonstração
           </Button>
         </div>
-        <div className="mt-4 grid gap-2 border-t border-[var(--line)] pt-3 sm:grid-cols-3">
+        <div className="relative mt-4 grid gap-2 border-t border-[var(--line)] pt-3 sm:grid-cols-3">
           {emptySteps.map((s) => (
             <div key={s.n} className="flex items-start gap-2">
               <span className="grid size-5 shrink-0 place-items-center rounded-full bg-[var(--accent)]/15 text-[10px] font-black text-[var(--accent)]">
