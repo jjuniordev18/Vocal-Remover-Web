@@ -6,6 +6,7 @@ import type { FileItem, VariantKey } from '@/lib/types';
 import { VARIANT_COLORS, VARIANT_LABELS, fmtTime, fmtBytes } from '@/lib/types';
 import { projectsUsage } from '@/lib/project-db';
 import { dspKaraoke } from '@/lib/audio/dsp';
+import { repairAvailable } from '@/lib/variants';
 import { pitchShift, timeStretch, resampleSpeed } from '@/lib/audio/pitch';
 import { saveBlob, sanitizeFileName } from '@/lib/save';
 import { startExport, ExportCancelledError, type ExportStemInput } from '@/lib/export-client';
@@ -222,7 +223,7 @@ export function PlayerPanel() {
       const mode = modeOverride ?? modeRef.current;
       if (mode === 'mixer') {
         const stems: VariantKey[] = [];
-        if (f.variants.vocals) stems.push('vocals');
+        if (f.variants.vocals || (f.engineUsed === 'ia' && f.variants.drums && f.variants.bass && f.variants.other)) stems.push('vocals');
         // A partição Vozes/Bateria/Baixo/Outros só é real no motor IA (Demucs);
         // no DSP os stems extras se sobrepõem — mixer fica com Vozes ⇄ Instrumental.
         if (f.variants.drums && f.engineUsed === 'ia') stems.push('drums');
@@ -544,7 +545,7 @@ export function PlayerPanel() {
     const pt = clampPitchTempo(f.pitchSemitones ?? 0, f.tempoRate ?? 1);
     const ptSuffix = pitchTempoSuffix(pt);
     const stems: ExportStemInput[] = [];
-    for (const v of f.available) {
+    for (const v of repairAvailable(f.available, f.variants, f.engineUsed)) {
       const data = getVariantData(f, v);
       if (!data) continue;
       const suffix = v === 'original' ? 'original' : VARIANT_LABELS[v].toLowerCase();
@@ -607,18 +608,24 @@ export function PlayerPanel() {
   const peaks = usePeaks(activeData, `${fileId}:${mode}:${file?.karaokeCachedAt ?? ''}`);
   const originalPeaks = usePeaks(file?.original ?? null, `${fileId}:original`);
 
+  // Lista reparada: arquivo processado/salvo no estado quebrado (sem voz nem
+  // instrumental, só a partição do IA) volta a oferecer as variantes
+  // principais, derivadas sob demanda — sem reprocessar.
+  const availableVariants = useMemo(
+    () => (file ? repairAvailable(file.available, file.variants, file.engineUsed) : ['original' as VariantKey]),
+    [file]
+  );
+
   const abButtons: Array<VariantKey | 'mixer'> = useMemo(() => {
-    if (!file) return ['original'];
-    const list: Array<VariantKey | 'mixer'> = ['original'];
-    for (const v of file.available) if (v !== 'original') list.push(v);
-    if (file.available.filter((v) => v !== 'original' && v !== 'custom').length > 1) list.push('mixer');
+    const list: Array<VariantKey | 'mixer'> = [...availableVariants];
+    if (availableVariants.filter((v) => v !== 'original' && v !== 'custom').length > 1) list.push('mixer');
     return list;
-  }, [file]);
+  }, [availableVariants]);
 
   const mixerStems = useMemo(() => {
     if (!file) return [];
     const stems: VariantKey[] = [];
-    if (file.variants.vocals) stems.push('vocals');
+    if (file.variants.vocals || (file.engineUsed === 'ia' && file.variants.drums && file.variants.bass && file.variants.other)) stems.push('vocals');
     // Partição real só no motor IA (ver comentário em stemsForMode).
     if (file.variants.drums && file.engineUsed === 'ia') stems.push('drums');
     if (file.variants.bass && file.engineUsed === 'ia') stems.push('bass');
@@ -1045,7 +1052,7 @@ export function PlayerPanel() {
                     </span>
                   )}
                 </span>
-                {file.available.map((v) => (
+                {availableVariants.map((v) => (
                   <Hint key={v} label={`Baixar ${VARIANT_LABELS[v]} em ${settings.format.toUpperCase()}${settings.format === 'mp3' ? ` ${settings.mp3Kbps} kbps` : ' 16 bits'} — gera em segundo plano, sem travar a tela`}>
                     <Button size="sm" variant="outline" className="h-7 border-[var(--line-accent)] bg-[var(--bg-elev2)] px-2.5 text-[11px] text-[var(--text-2)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-1)]" onClick={() => void downloadVariant(file, v)} disabled={exporting !== null}>
                       <Download className="size-3" /> {VARIANT_LABELS[v]}
@@ -1113,7 +1120,7 @@ export function PlayerPanel() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="border-[var(--line-accent)] bg-[var(--bg-surface)] text-[var(--text-2)]">
-                {file.available.map((v) => (
+                {availableVariants.map((v) => (
                   <SelectItem key={v} value={v}>{VARIANT_LABELS[v]}</SelectItem>
                 ))}
               </SelectContent>

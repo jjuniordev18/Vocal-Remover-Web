@@ -21,6 +21,7 @@ import { dspKaraoke, dspSeparateAsync, dspSeparateLegacyAsync, dspExtendedStemsA
 import { postProcessAsync, sumInstrumental } from '@/lib/postprocess';
 import { separateDemucs } from '@/lib/inference/demucs';
 import { resolveRunParams } from '@/lib/light-mode';
+import { sanitizeOnlyFlags, wantedMainVariants, repairAvailable, availableFromVariants } from '@/lib/variants';
 import { getCachedModel, downloadModel } from '@/lib/inference/model-cache';
 import type { LyricDoc } from '@/lib/lyrics';
 import { loadLyricsFromLocal, saveLyricsToLocal } from '@/lib/lyrics';
@@ -253,8 +254,10 @@ export const useStudio = create<StudioState>()(
 
   setSettings: (patch) => {
     const prev = get().settings;
-    const next = { ...prev, ...patch };
-    set((s) => ({ settings: { ...s.settings, ...patch } }));
+    // "Apenas Vozes" × "Apenas Instrumental" são exclusivos: marcados juntos
+    // anulavam as duas variantes principais no processamento (bug 2027-01-01).
+    const next = { ...prev, ...patch, ...sanitizeOnlyFlags({ ...prev, ...patch }, patch) };
+    set(() => ({ settings: next }));
 
     // Um ajuste que afeta a separação mudou? Reprocessa os arquivos concluídos
     // automaticamente (com debounce para não disparar a cada tick de slider).
@@ -545,19 +548,56 @@ export const useStudio = create<StudioState>()(
       if (!parts.length) return null;
       const inst = sumInstrumental(parts, fs);
       set((s) => ({
-        files: s.files.map((f) => (f.id === fileId ? { ...f, variants: { ...f.variants, instrumental: inst } } : f)),
+        files: s.files.map((f) =>
+          f.id === fileId
+            ? {
+                ...f,
+                variants: { ...f.variants, instrumental: inst },
+                available: repairAvailable(f.available, { ...f.variants, instrumental: inst }, f.engineUsed),
+              }
+            : f
+        ),
       }));
       return inst;
     }
 
+    if (key === 'vocals') {
+      // Recupera a voz de projeto processado no estado quebrado (sem voz nem
+      // instrumental, só a partição do IA): voz = original − instrumental,
+      // onde instrumental = bateria + baixo + outros. Sem reprocessar.
+      const inst =
+        file.variants.instrumental ??
+        (file.engineUsed !== 'dsp' && file.variants.drums && file.variants.bass && file.variants.other
+          ? sumInstrumental([file.variants.drums, file.variants.bass, file.variants.other], fs)
+          : null);
+      if (!inst) return null;
+      const n = Math.min(file.original.left.length, inst.left.length);
+      const left = new Float32Array(n);
+      const right = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        left[i] = file.original.left[i] - inst.left[i];
+        right[i] = file.original.right[i] - inst.right[i];
+      }
+      const voc: StereoData = { left, right, sampleRate: fs };
+      set((s) => ({
+        files: s.files.map((f) =>
+          f.id === fileId
+            ? {
+                ...f,
+                variants: { ...f.variants, vocals: voc },
+                available: repairAvailable(f.available, { ...f.variants, vocals: voc }, f.engineUsed),
+              }
+            : f
+        ),
+      }));
+      return voc;
+    }
+
     if (key === 'karaoke') {
-      if (!file.variants.vocals) return null;
+      const vocals = file.variants.vocals ?? get().ensureVariant(fileId, 'vocals');
+      if (!vocals) return null;
       const intensity = karaokeIntensity ?? get().settings.karaokeIntensity;
-      const kar = dspKaraoke(
-        originalSlice(file.variants.vocals.left.length),
-        file.variants.vocals,
-        intensity
-      );
+      const kar = dspKaraoke(originalSlice(vocals.left.length), vocals, intensity);
       set((s) => ({
         files: s.files.map((f) =>
           f.id === fileId ? { ...f, variants: { ...f.variants, karaoke: kar }, karaokeCachedAt: intensity } : f
@@ -669,7 +709,7 @@ export const useStudio = create<StudioState>()(
           statusText: rec.status === 'concluido' ? 'Restaurado do cache' : 'Na fila',
           original,
           variants,
-          available: rec.available?.length ? rec.available : ['original'],
+          available: repairAvailable(rec.available, variants, rec.engineUsed),
           engineUsed: rec.engineUsed,
           karaokeCachedAt: rec.karaokeCachedAt,
           vocalResidualPct: rec.vocalResidualPct,
@@ -917,7 +957,7 @@ export const useStudio = create<StudioState>()(
         return {
           ...current,
           ...p,
-          settings: { ...DEFAULT_SETTINGS, ...current.settings, ...(p.settings ?? {}) },
+          settings: (() => { const merged = { ...DEFAULT_SETTINGS, ...current.settings, ...(p.settings ?? {}) }; return { ...merged, ...sanitizeOnlyFlags(merged) }; })(),
         } as StudioState;
       },
       skipHydration: true, // rehidratado manualmente após o mount (evita mismatch SSR)
@@ -1069,8 +1109,9 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
 
   // Materializa e pós-processa as variantes pedidas (em blocos, sem travar a UI)
   const postTargets: Array<{ key: VariantKey; data: StereoData }> = [];
-  const wantVocals = !settings.onlyInstrumental || settings.karaoke;
-  const wantInst = !settings.onlyVocals || settings.karaoke;
+  const wanted = wantedMainVariants(settings);
+  const wantVocals = wanted.vocals;
+  const wantInst = wanted.instrumental;
 
   if (stems.vocals && wantVocals) postTargets.push({ key: 'vocals', data: stems.vocals });
   if (stems.drums && stems.bass && stems.other) {
@@ -1106,13 +1147,8 @@ async function processOne(fileId: string, set: SetFn, get: GetFn): Promise<void>
   }
   onProgress(0.98, 'Finalizando…', null);
 
-  const finalAvail: VariantKey[] = ['original'];
-  if (finalVariants.vocals) finalAvail.push('vocals');
-  if (finalVariants.instrumental) finalAvail.push('instrumental');
-  if (finalVariants.drums) finalAvail.push('drums');
-  if (finalVariants.bass) finalAvail.push('bass');
-  if (finalVariants.other) finalAvail.push('other');
-  if (settings.karaoke && finalVariants.vocals) finalAvail.push('karaoke'); // derivado sob demanda
+  // Karaokê entra sempre que há voz (derivado sob demanda em ensureVariant).
+  const finalAvail = availableFromVariants(finalVariants, settings.engine);
 
   // Métrica de qualidade: resíduo de voz no instrumental — energia RMS do canal
   // central do instrumental relativa à da mix. A voz mora no centro (mid);

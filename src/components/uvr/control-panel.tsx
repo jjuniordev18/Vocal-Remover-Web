@@ -360,8 +360,8 @@ export function ControlPanel({
       {/* SAÍDA */}
       <Group title="Saída" icon={SlidersHorizontal}>
         <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
-          <CheckRow id="onlyv" label="Apenas Vozes" checked={s.settings.onlyVocals} onChange={(v) => applySettings({ onlyVocals: v })} />
-          <CheckRow id="onlyi" label="Apenas Instrumental" checked={s.settings.onlyInstrumental} onChange={(v) => applySettings({ onlyInstrumental: v })} />
+          <CheckRow id="onlyv" label="Apenas Vozes" checked={s.settings.onlyVocals} onChange={(v) => applySettings({ onlyVocals: v })} hint="Gera só a variante Vozes (desmarca Apenas Instrumental)" />
+          <CheckRow id="onlyi" label="Apenas Instrumental" checked={s.settings.onlyInstrumental} onChange={(v) => applySettings({ onlyInstrumental: v })} hint="Gera só a variante Instrumental (desmarca Apenas Vozes)" />
           <CheckRow id="four" label="4 Stems completos" checked={s.settings.fourStems} onChange={(v) => applySettings({ fourStems: v })} hint="IA: bateria, baixo e outros reais (Demucs) · DSP: extração heurística experimental" />
           <CheckRow id="kar" label="Modo Karaokê" checked={s.settings.karaoke} onChange={(v) => applySettings({ karaoke: v })} hint="Mantém a voz principal e remove os backing vocals (conteúdo lateral)" />
         </div>
