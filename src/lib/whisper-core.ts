@@ -157,11 +157,77 @@ export function parseWhisperOutput(
   };
 }
 
+// ------------------------------------------------- escada device/dtype
+//
+// Diagnóstico 2027-01-01: com o áudio real de Gomes, modelo Base, idioma
+// 'pt' e os dois dtypes (q8 e fp32+q4) transcrevem normalmente em CPU.
+// Na máquina dele (GPU integrada AMD + Brave) TODOS os segmentos falhavam:
+// o pipeline WebGPU era criado, mas a inferência quebrava — e o código só
+// tinha fallback na CRIAÇÃO do pipeline, nunca na inferência. A escada
+// abaixo é percorrida também quando a inferência falha: WebGPU → WASM q8
+// → WASM fp32 (dtype que carrega em qualquer runtime).
+
+export interface WhisperRung {
+  device: 'webgpu' | 'wasm';
+  dtype: string | { encoder_model: string; decoder_model_merged: string };
+  label: string;
+}
+
+export function buildWhisperLadder(hasWebGpu: boolean, devicePref?: 'webgpu' | 'wasm'): WhisperRung[] {
+  const rungs: WhisperRung[] = [];
+  if (hasWebGpu && devicePref !== 'wasm') {
+    rungs.push({
+      device: 'webgpu',
+      dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' },
+      label: 'WebGPU (encoder fp32 + decoder q4)',
+    });
+  }
+  rungs.push({ device: 'wasm', dtype: 'q8', label: 'CPU/WASM (q8)' });
+  rungs.push({ device: 'wasm', dtype: 'fp32', label: 'CPU/WASM (fp32)' });
+  return rungs;
+}
+
+/** Valida/limpa o áudio antes do Whisper: amostra não-finita (NaN/Infinity
+ *  vindo da separação) vira 0 e o sinal é limitado a [-1, 1]. Devolve
+ *  estatísticas para o registro — pico ~0 denuncia stem silencioso. */
+export function sanitizeAudioForWhisper(audio: Float32Array): {
+  audio: Float32Array;
+  peak: number;
+  rms: number;
+  fixed: number;
+} {
+  const out = new Float32Array(audio.length);
+  let peak = 0;
+  let acc = 0;
+  let fixed = 0;
+  for (let i = 0; i < audio.length; i++) {
+    let v = audio[i];
+    if (!Number.isFinite(v)) { v = 0; fixed++; }
+    if (v > 1) { v = 1; fixed++; } else if (v < -1) { v = -1; fixed++; }
+    out[i] = v;
+    const a = Math.abs(v);
+    if (a > peak) peak = a;
+    acc += v * v;
+  }
+  return { audio: out, peak, rms: audio.length ? Math.sqrt(acc / audio.length) : 0, fixed };
+}
+
+/** Sentinelas internas: distinguem "modelo não carregou" de "inferência
+ *  falhou em todos os devices" sem vazar inglês para a tela. */
+export const WHISPER_LOAD_FAILED = '__WHISPER_LOAD_FAILED__';
+export const WHISPER_INFER_FAILED = '__WHISPER_INFER_FAILED__';
+
 /** Traduz qualquer falha da transcrição para português acionável. O erro
  *  original NUNCA vai para a tela — quem chama registra no log do app. */
 export function friendlyTranscribeError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err ?? '');
   if (msg === '__CANCEL__') return msg;
+  if (msg.startsWith(WHISPER_LOAD_FAILED)) {
+    return 'O modelo de transcrição não carregou neste navegador (download ou cache). Confira a conexão, tente de novo; se repetir, copie o diagnóstico na aba Legendas e me mande.';
+  }
+  if (msg.startsWith(WHISPER_INFER_FAILED)) {
+    return 'O modelo carregou, mas a transcrição falhou na placa de vídeo e também na CPU. Copie o diagnóstico na aba Legendas (botão ao lado de Iniciar transcrição) e me mande — o erro original de cada tentativa está lá.';
+  }
   const m = msg.toLowerCase();
   if (/failed to fetch|network|load failed|err_internet|err_network|http \d|download/.test(m)) {
     return 'Não consegui baixar o modelo de transcrição. Confira a conexão e tente de novo — depois do primeiro download ele fica guardado no navegador.';

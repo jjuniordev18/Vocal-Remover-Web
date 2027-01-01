@@ -6,10 +6,30 @@
 //   main → worker : { type:'run', jobId, audio, model, language }
 //                   { type:'cancel' }
 //   worker → main : { type:'stage'|'log'|'progress'|'done'|'error', jobId, ... }
+//
+// Escada device/dtype (buildWhisperLadder): WebGPU → WASM q8 → WASM fp32.
+// O fallback vale para a CRIAÇÃO do pipeline E para a INFERÊNCIA: se um
+// segmento falha nas três formas (palavra/verso/texto) num device, o pipe
+// é descartado e o MESMO segmento é refeito no próximo degrau. Era o buraco
+// que fazia todos os segmentos falharem na GPU integrada/Brave: o pipe
+// WebGPU criava, a inferência quebrava e ninguém caía para CPU.
 // ============================================================================
 
 import type { TimedLyric } from '@/lib/lyrics';
-import { WHISPER_MODELS, planBoundaries, groupWordsIntoLines, parseWhisperOutput, friendlyTranscribeError, type WhisperModelKey, type WhisperWord } from './whisper-core';
+import {
+  WHISPER_MODELS,
+  WHISPER_LOAD_FAILED,
+  WHISPER_INFER_FAILED,
+  buildWhisperLadder,
+  sanitizeAudioForWhisper,
+  planBoundaries,
+  groupWordsIntoLines,
+  parseWhisperOutput,
+  friendlyTranscribeError,
+  type WhisperModelKey,
+  type WhisperRung,
+  type WhisperWord,
+} from './whisper-core';
 
 /** Escopo do worker (evita referenciar a lib DOM dentro do arquivo). */
 const ctx = self as unknown as {
@@ -30,9 +50,11 @@ interface PipelineLike {
     text?: string;
     chunks?: Array<{ text: string; timestamp: [number | null, number | null] }>;
   }>;
+  dispose?: () => Promise<void> | void;
 }
 
 const post = (m: Record<string, unknown>) => ctx.postMessage(m);
+const errText = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
 
 // ------------------------------------------------------------------ pipeline
 
@@ -49,21 +71,48 @@ async function loadLib() {
   return libPromise;
 }
 
-let pipeSingleton: { key: string; pipe: PipelineLike } | null = null;
+/** Pipe vivo + degraus já provados ruins nesta sessão do worker, para a
+ *  próxima transcrição não insistir num device que já quebrou. */
+let pipeSingleton: { key: string; pipe: PipelineLike; rung: WhisperRung } | null = null;
+const badRungs = new Set<string>();
 
-async function getPipeline(
-  modelKey: WhisperModelKey,
-  devicePref: 'webgpu' | 'wasm' | undefined,
-  jobId: number
-): Promise<PipelineLike> {
+async function disposePipe() {
+  if (!pipeSingleton) return;
+  const { pipe } = pipeSingleton;
+  pipeSingleton = null;
+  try { await pipe.dispose?.(); } catch { /* descartar é best-effort */ }
+}
+
+/** Remove do Cache API os arquivos deste modelo (download truncado/corrompido
+ *  em cache faz a criação falhar para sempre). Só o modelo do Whisper —
+ *  caches do app e do HTDemucs ficam intactos. */
+async function purgeModelCache(modelId: string, jobId: number): Promise<number> {
+  let removed = 0;
+  try {
+    if (typeof caches === 'undefined') return 0;
+    for (const name of await caches.keys()) {
+      if (!/transformers/i.test(name)) continue;
+      const cache = await caches.open(name);
+      for (const req of await cache.keys()) {
+        if (req.url.includes(modelId)) {
+          if (await cache.delete(req)) removed++;
+        }
+      }
+    }
+  } catch { /* cache é otimização; sem ele o download refaz */ }
+  if (removed) {
+    post({ type: 'log', jobId, msg: `Cache do modelo Whisper limpo (${removed} arquivo(s)) — baixando de novo, o anterior podia estar corrompido.`, level: 'warn' });
+  }
+  return removed;
+}
+
+async function createPipe(modelKey: WhisperModelKey, rung: WhisperRung, jobId: number): Promise<PipelineLike> {
   const modelId = WHISPER_MODELS[modelKey].id;
-  const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
-  const device: 'webgpu' | 'wasm' = devicePref ?? (hasWebGpu ? 'webgpu' : 'wasm');
-  const key = `${modelId}:${device}`;
+  const key = `${modelId}:${rung.label}`;
   if (pipeSingleton && pipeSingleton.key === key) return pipeSingleton.pipe;
+  await disposePipe();
 
   const { pipeline } = await loadLib();
-
   const fileProg = new Map<string, { loaded: number; total: number }>();
   const progress_callback = (e: ProgressEvent) => {
     if (e.status === 'progress' && e.file && typeof e.loaded === 'number' && typeof e.total === 'number' && e.total > 0) {
@@ -78,35 +127,70 @@ async function getPipeline(
     }
   };
 
-  const attempt = async (dev: 'webgpu' | 'wasm'): Promise<PipelineLike> => {
-    const dtype = dev === 'webgpu'
-      ? { encoder_model: 'fp32', decoder_model_merged: 'q4' } // receita oficial whisper-webgpu
-      : 'q8';
-    post({ type: 'stage', jobId, stage: 'download', pct: 0, statusText: dev === 'webgpu' ? 'Preparando modelo (WebGPU)…' : 'Preparando modelo (CPU)…' });
-    return await pipeline('automatic-speech-recognition', modelId, { dtype, device: dev, progress_callback });
-  };
+  const attempt = () => pipeline('automatic-speech-recognition', modelId, {
+    dtype: rung.dtype,
+    device: rung.device,
+    progress_callback,
+  });
 
+  post({ type: 'stage', jobId, stage: 'download', pct: 0, statusText: `Preparando modelo (${rung.label})…` });
   let pipe: PipelineLike;
   try {
-    pipe = await attempt(device);
+    pipe = await attempt();
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    if (device === 'webgpu') {
-      post({ type: 'log', jobId, msg: `WebGPU indisponível para o Whisper (${msg.slice(0, 120)}) — usando CPU (WASM).`, level: 'warn' });
-      pipe = await attempt('wasm');
-    } else {
-      throw e;
-    }
+    post({ type: 'log', jobId, msg: `Modelo não carregou em ${rung.label}: ${errText(e).slice(0, 400)}`, level: 'warn' });
+    // Uma segunda chance com cache limpo: arquivo truncado em cache é
+    // indistinguível de incompatibilidade até baixar de novo.
+    const removed = await purgeModelCache(modelId, jobId);
+    if (!removed) throw e;
+    pipe = await attempt();
   }
-  pipeSingleton = { key, pipe };
+  pipeSingleton = { key, pipe, rung };
+  post({ type: 'log', jobId, msg: `Whisper pronto: ${WHISPER_MODELS[modelKey].id} em ${rung.label}.` });
   return pipe;
 }
 
 // ------------------------------------------------------------------ execução
 
-async function run(jobId: number, audio: Float32Array, modelKey: WhisperModelKey, language?: string, devicePref?: 'webgpu' | 'wasm') {
+async function run(jobId: number, rawAudio: Float32Array, modelKey: WhisperModelKey, language?: string, devicePref?: 'webgpu' | 'wasm') {
   const t0 = performance.now();
-  const pipe = await getPipeline(modelKey, devicePref, jobId);
+
+  const { audio, peak, rms, fixed } = sanitizeAudioForWhisper(rawAudio);
+  post({
+    type: 'log', jobId,
+    msg: `Áudio p/ Whisper: ${(audio.length / 16000).toFixed(1)} s a 16 kHz mono, pico ${peak.toFixed(3)}, RMS ${rms.toFixed(4)}${fixed ? `, ${fixed} amostra(s) inválida(s) corrigida(s)` : ''}.`,
+    ...(peak < 0.005 ? { level: 'warn' as const } : {}),
+  });
+  if (peak < 0.005) {
+    post({ type: 'log', jobId, msg: 'Aviso: o áudio enviado ao Whisper está quase silencioso — se a letra vier vazia, transcreva a partir do áudio original.', level: 'warn' });
+  }
+
+  const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
+  post({ type: 'log', jobId, msg: `Diagnóstico Whisper: WebGPU ${hasWebGpu ? 'presente' : 'ausente'} no worker; modelo ${modelKey}; idioma ${language ?? 'auto'}.` });
+  const ladder = buildWhisperLadder(hasWebGpu, devicePref)
+    .filter((r) => !badRungs.has(`${WHISPER_MODELS[modelKey].id}:${r.label}`));
+  if (!ladder.length) throw new Error(WHISPER_LOAD_FAILED);
+
+  // Sobe a escada até um pipe criar; criação falhando em todos = modelo
+  // não carregou (distinto de inferência falhando, abaixo).
+  let rungIdx = 0;
+  let pipe: PipelineLike | null = null;
+  let loadError: unknown = null;
+  while (rungIdx < ladder.length && !pipe) {
+    if (cancelled) throw new Error('__CANCEL__');
+    try {
+      pipe = await createPipe(modelKey, ladder[rungIdx], jobId);
+    } catch (e) {
+      loadError = e;
+      badRungs.add(`${WHISPER_MODELS[modelKey].id}:${ladder[rungIdx].label}`);
+      post({ type: 'log', jobId, msg: `Degrau ${ladder[rungIdx].label} indisponível na carga (${errText(e).slice(0, 300)})${rungIdx + 1 < ladder.length ? ` — tentando ${ladder[rungIdx + 1].label}.` : '.'}`, level: 'warn' });
+      rungIdx++;
+    }
+  }
+  if (!pipe) {
+    post({ type: 'log', jobId, msg: `Modelo Whisper não carregou em nenhum device. Último erro original: ${errText(loadError).slice(0, 400)}`, level: 'error' });
+    throw new Error(WHISPER_LOAD_FAILED);
+  }
 
   post({ type: 'stage', jobId, stage: 'infer', pct: 0, statusText: `Transcrevendo (Whisper ${modelKey})…` });
 
@@ -121,8 +205,6 @@ async function run(jobId: number, audio: Float32Array, modelKey: WhisperModelKey
   let failedSegments = 0;
   let lastError: unknown = null;
 
-  // Três tentativas por segmento, da mais rica à mais simples. Falha num
-  // segmento NÃO derruba a transcrição inteira: aproveita os demais e avisa.
   const attempts: Array<{ label: string; opts: Record<string, unknown>; word: boolean }> = [
     { label: 'palavra a palavra', opts: { return_timestamps: 'word' }, word: true },
     { label: 'por verso', opts: { return_timestamps: true }, word: false },
@@ -130,41 +212,65 @@ async function run(jobId: number, audio: Float32Array, modelKey: WhisperModelKey
   ];
 
   for (let c = 0; c < nChunks; c++) {
-    if (cancelled) throw new Error('__CANCEL__');
-
     const s = boundaries[c];
     const e = boundaries[c + 1];
     const seg = audio.slice(s, e);
     const offset = s / 16000;
     const segSec = seg.length / 16000;
 
-    post({ type: 'stage', jobId, stage: 'infer', pct: c / nChunks, statusText: `Transcrevendo ${c + 1}/${nChunks} (Whisper ${modelKey})…` });
-
     let got: WhisperWord[] = [];
     let gotApproximate = false;
     let segmentError: unknown = null;
-    for (const attempt of attempts) {
+
+    // O segmento só é dado como perdido no ÚLTIMO degrau da escada.
+    for (;;) {
+      if (cancelled) throw new Error('__CANCEL__');
+      post({ type: 'stage', jobId, stage: 'infer', pct: c / nChunks, statusText: `Transcrevendo ${c + 1}/${nChunks} (Whisper ${modelKey})…` });
+      segmentError = null;
+
+      for (const attempt of attempts) {
+        try {
+          const out = await pipe(seg, {
+            ...attempt.opts,
+            ...(lang ? { language: lang } : {}),
+            task: 'transcribe',
+          });
+          const parsed = parseWhisperOutput(out, offset, segSec, attempt.word);
+          if (parsed.words.length) {
+            got = parsed.words;
+            gotApproximate = parsed.approximate;
+            if (!attempt.word || parsed.approximate) { wordLevel = false; segmentsOnly++; }
+          }
+          segmentError = null;
+          break; // sucesso ou trecho sem voz: não tenta forma mais simples
+        } catch (err) {
+          if (errText(err).includes('__CANCEL__')) throw err;
+          segmentError = err;
+          post({ type: 'log', jobId, msg: `Segmento ${c + 1}/${nChunks} em ${ladder[rungIdx].label}: tentativa ${attempt.label} falhou — erro original: ${errText(err).slice(0, 400)}`, level: 'warn' });
+        }
+      }
+      if (!segmentError || rungIdx + 1 >= ladder.length) break;
+
+      // Inferência quebrada neste device: descarta o pipe e refaz o MESMO
+      // segmento no próximo degrau (WebGPU → CPU). Não conta como falha.
+      badRungs.add(`${WHISPER_MODELS[modelKey].id}:${ladder[rungIdx].label}`);
+      post({ type: 'log', jobId, msg: `Inferência falhou em ${ladder[rungIdx].label} — descartando esse device e refazendo o segmento em ${ladder[rungIdx + 1].label}.`, level: 'warn' });
+      await disposePipe();
+      rungIdx++;
       try {
-        const out = await pipe(seg, {
-          ...attempt.opts,
-          ...(lang ? { language: lang } : {}),
-          task: 'transcribe',
-        });
-        const parsed = parseWhisperOutput(out, offset, segSec, attempt.word);
-        if (parsed.words.length) {
-          got = parsed.words;
-          gotApproximate = parsed.approximate;
-          if (!attempt.word || parsed.approximate) { wordLevel = false; segmentsOnly++; }
+        pipe = await createPipe(modelKey, ladder[rungIdx], jobId);
+      } catch (err) {
+        segmentError = err;
+        badRungs.add(`${WHISPER_MODELS[modelKey].id}:${ladder[rungIdx].label}`);
+        post({ type: 'log', jobId, msg: `Modelo não carregou em ${ladder[rungIdx].label}: ${errText(err).slice(0, 400)}`, level: 'warn' });
+        if (rungIdx + 1 >= ladder.length) break;
+        rungIdx++;
+        try {
+          pipe = await createPipe(modelKey, ladder[rungIdx], jobId);
+        } catch (err2) {
+          segmentError = err2;
           break;
         }
-        // saída vazia sem erro = trecho sem voz; não adianta tentar mais simples
-        segmentError = null;
-        break;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg === '__CANCEL__') throw err;
-        segmentError = err;
-        post({ type: 'log', jobId, msg: `Segmento ${c + 1}/${nChunks}: tentativa ${attempt.label} falhou (${msg.slice(0, 120)}) — tentando forma mais simples.`, level: 'warn' });
       }
     }
 
@@ -176,17 +282,15 @@ async function run(jobId: number, audio: Float32Array, modelKey: WhisperModelKey
     } else if (segmentError) {
       failedSegments++;
       lastError = segmentError;
-      post({ type: 'log', jobId, msg: `Segmento ${c + 1}/${nChunks} não transcreveu e foi pulado — o restante continua.`, level: 'warn' });
+      post({ type: 'log', jobId, msg: `Segmento ${c + 1}/${nChunks} não transcreveu em nenhum device e foi pulado — o restante continua.`, level: 'warn' });
     } else {
       post({ type: 'log', jobId, msg: `Segmento ${c + 1}/${nChunks}: sem fala detectada (instrumental?).` });
     }
   }
 
   if (!allWords.length && failedSegments > 0) {
-    // nada aproveitável: erro claro em português, original só no log
-    const original = lastError instanceof Error ? lastError.message : String(lastError ?? '');
-    post({ type: 'log', jobId, msg: `Transcrição falhou em todos os segmentos. Erro original: ${original.slice(0, 300)}`, level: 'error' });
-    throw new Error(friendlyTranscribeError(lastError));
+    post({ type: 'log', jobId, msg: `Transcrição falhou em todos os segmentos e devices. Último erro original: ${errText(lastError).slice(0, 500)}`, level: 'error' });
+    throw new Error(WHISPER_INFER_FAILED);
   }
   if (failedSegments > 0) {
     post({ type: 'log', jobId, msg: `${failedSegments} segmento(s) falharam e foram pulados — a letra veio parcial, confira os buracos no player.`, level: 'warn' });
@@ -195,7 +299,7 @@ async function run(jobId: number, audio: Float32Array, modelKey: WhisperModelKey
   post({ type: 'stage', jobId, stage: 'infer', pct: 1, statusText: 'Organizando versos…' });
   const lines = groupWordsIntoLines(allWords);
   const secs = ((performance.now() - t0) / 1000).toFixed(0);
-  post({ type: 'log', jobId, msg: `Transcrição concluída em ${secs} s — ${lines.length} versos${wordLevel && !segmentsOnly ? ' (karaokê palavra a palavra)' : ''}.`, level: 'ok' });
+  post({ type: 'log', jobId, msg: `Transcrição concluída em ${secs} s em ${ladder[rungIdx].label} — ${lines.length} versos${wordLevel && !segmentsOnly ? ' (karaokê palavra a palavra)' : ''}.`, level: 'ok' });
   post({ type: 'done', jobId, lines, wordLevel } as { type: 'done'; jobId: number; lines: TimedLyric[]; wordLevel: boolean });
 }
 
@@ -209,8 +313,8 @@ ctx.onmessage = (e: MessageEvent) => {
     cancelled = false;
     run(msg.jobId, msg.audio, msg.model, msg.language, msg.device).catch((err) => {
       const original = err instanceof Error ? err.message : String(err);
-      if (original !== '__CANCEL__') {
-        post({ type: 'log', jobId: msg.jobId, msg: `Erro original da transcrição: ${original.slice(0, 300)}`, level: 'error' });
+      if (original !== '__CANCEL__' && !original.startsWith(WHISPER_LOAD_FAILED) && !original.startsWith(WHISPER_INFER_FAILED)) {
+        post({ type: 'log', jobId: msg.jobId, msg: `Erro original da transcrição: ${errText(err).slice(0, 500)}`, level: 'error' });
       }
       post({ type: 'error', jobId: msg.jobId, message: friendlyTranscribeError(err) });
     });

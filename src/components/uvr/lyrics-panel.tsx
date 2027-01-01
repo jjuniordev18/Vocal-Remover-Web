@@ -45,6 +45,7 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
   const karaokeIntensity = useStudio((s) => s.settings.karaokeIntensity);
   const addLog = useStudio((s) => s.addLog);
   const transcribe = useStudio((s) => s.transcribe);
+  const logs = useStudio((s) => s.logs);
   const transcribeLyrics = useStudio((s) => s.transcribeLyrics);
   const cancelTranscription = useStudio((s) => s.cancelTranscription);
 
@@ -62,6 +63,26 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
   const transcribing = transcribe.active && transcribe.fileId === fileId;
   const startTranscribe = () => {
     void transcribeLyrics(fileId, { model: txModel, language: txLang || undefined });
+  };
+
+  // Diagnóstico copiável: últimas linhas do registro (com o erro original
+  // de cada tentativa/device) + ambiente, para colar no suporte/chat.
+  const copyDiagnostics = async () => {
+    const nav = typeof navigator !== 'undefined' ? navigator : undefined;
+    const header = [
+      'Diagnóstico Vocal Remover Web — transcrição Whisper',
+      `Navegador: ${nav?.userAgent ?? '?'}`,
+      `WebGPU: ${nav && 'gpu' in nav ? 'presente' : 'ausente'}`,
+      `Modelo escolhido: ${txModel} · idioma: ${txLang || 'auto'} · arquivo: ${file?.name ?? '?'}`,
+      '--- registro (últimas 80 linhas) ---',
+    ];
+    const body = logs.slice(-80).map((l) => `[${l.t}] (${l.level}) ${l.msg}`);
+    try {
+      await navigator.clipboard.writeText([...header, ...body].join('\n'));
+      toast({ title: 'Diagnóstico copiado', description: 'Cole no chat para analisarmos o erro original de cada tentativa.' });
+    } catch {
+      toast({ title: 'Não consegui copiar', description: 'Abra a aba Log do player e copie as últimas linhas do registro.', variant: 'destructive' });
+    }
   };
 
   const saveDoc = useCallback(
@@ -365,6 +386,11 @@ export function LyricsPanel({ fileId }: { fileId: string }) {
         {txOpen && (
           <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[var(--text-4)] hover:text-[var(--text-1)]" onClick={() => setTxOpen(false)}>
             Cancelar
+          </Button>
+        )}
+        {txOpen && (
+          <Button size="sm" variant="ghost" className="h-8 text-[12px] text-[var(--text-4)] hover:text-[var(--text-1)]" onClick={() => void copyDiagnostics()}>
+            Copiar diagnóstico
           </Button>
         )}
       </div>
