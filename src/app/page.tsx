@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { AdSlot, SiteShell } from "@/components/site/site-shell";
 import { BRAND, SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
+import { ONDA_ARCOIRIS, ONDA_DOURADA, ONDA_ROXA } from "@/lib/landing-images";
 
 export const metadata: Metadata = {
   title: "Remover voz da música e karaokê grátis, sem upload",
@@ -122,24 +123,23 @@ export default function LandingPage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
 
-      {/* HERO — imagem integrada como fundo da seção inteira (full-bleed),
-          com grade de cor para a paleta grafite/laranja e véu escuro para
-          legibilidade; a base funde no grafite da página, sem bloco solto. */}
+      {/* HERO — onda dourada enviada por Gomes integrada como fundo da
+          seção inteira (full-bleed); véu grafite para legibilidade e base
+          fundindo no grafite da página, sem bloco solto. */}
       <section className="relative isolate overflow-hidden">
         <div aria-hidden className="absolute inset-0 -z-10">
           <div
             className="absolute inset-0 bg-cover bg-center"
             style={{
-              backgroundImage: "url(/bg-hero.jpg)",
-              // verde-água original -> laranja queimado da identidade
-              filter: "hue-rotate(-150deg) saturate(1.35) brightness(0.6)",
+              backgroundImage: `url(${ONDA_DOURADA})`,
+              filter: "saturate(1.12) brightness(0.78)",
             }}
           />
           <div
             className="absolute inset-0"
             style={{
               background:
-                "radial-gradient(60% 50% at 50% 38%, rgba(232,116,42,0.18), transparent 70%), linear-gradient(180deg, rgba(38,34,31,0.78) 0%, rgba(38,34,31,0.58) 45%, rgba(38,34,31,0.92) 82%, #26221F 100%)",
+                "radial-gradient(60% 50% at 50% 38%, rgba(232,116,42,0.16), transparent 70%), linear-gradient(180deg, rgba(38,34,31,0.74) 0%, rgba(38,34,31,0.52) 45%, rgba(38,34,31,0.9) 82%, #26221F 100%)",
             }}
           />
         </div>
@@ -205,8 +205,24 @@ export default function LandingPage() {
         <AdSlot />
       </div>
 
-      {/* COMO FUNCIONA */}
-      <section id="como-funciona" className="mx-auto max-w-6xl scroll-mt-20 px-4 py-10">
+      {/* COMO FUNCIONA — onda roxa como fundo integrado da faixa, com véu
+          grafite forte para ela acompanhar a identidade sem virar uma
+          segunda paleta; topo e base fundem no grafite da página. */}
+      <section id="como-funciona" className="relative isolate scroll-mt-20 overflow-hidden py-14">
+        <div aria-hidden className="absolute inset-0 -z-10">
+          <div
+            className="absolute inset-0 bg-cover bg-center"
+            style={{ backgroundImage: `url(${ONDA_ROXA})`, filter: "saturate(0.9) brightness(0.85)" }}
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                "linear-gradient(180deg, #26221F 0%, rgba(38,34,31,0.66) 22%, rgba(38,34,31,0.72) 78%, #26221F 100%)",
+            }}
+          />
+        </div>
+        <div className="mx-auto max-w-6xl px-4">
         <h2 className="text-center text-2xl font-black sm:text-3xl">Como funciona</h2>
         <ol className="mx-auto mt-8 grid max-w-4xl gap-4 sm:grid-cols-3">
           {[
@@ -214,7 +230,7 @@ export default function LandingPage() {
             { n: "2", t: "Separe no seu aparelho", d: "Escolha IA (qualidade) ou DSP (instantâneo). Em aparelho modesto, ligue o Modo leve e acompanhe o tempo restante." },
             { n: "3", t: "Cante e baixe", d: "Ajuste tom, andamento e guia vocal, confira a letra e exporte instrumental, karaokê ou stems em WAV/MP3/ZIP." },
           ].map((step) => (
-            <li key={step.n} className="rounded-2xl border p-5" style={{ backgroundColor: BRAND.graphiteSurface, borderColor: "#3A332E" }}>
+            <li key={step.n} className="rounded-2xl border p-5" style={{ backgroundColor: "rgba(50,44,40,0.88)", borderColor: "#4A4038" }}>
               <span className="text-2xl font-black" style={{ color: BRAND.orange }}>{step.n}</span>
               <h3 className="mt-2 font-bold">{step.t}</h3>
               <p className="mt-1 text-sm leading-relaxed" style={{ color: BRAND.muted }}>{step.d}</p>
@@ -222,16 +238,17 @@ export default function LandingPage() {
           ))}
         </ol>
         <div className="mx-auto mt-8 grid max-w-4xl gap-4 sm:grid-cols-2">
-          <p className="flex gap-3 rounded-2xl border p-5 text-sm leading-relaxed" style={{ borderColor: "#3A332E", color: BRAND.muted }}>
+          <p className="flex gap-3 rounded-2xl border p-5 text-sm leading-relaxed" style={{ backgroundColor: "rgba(38,34,31,0.78)", borderColor: "#4A4038", color: BRAND.muted }}>
             <Gauge className="size-5 shrink-0" style={{ color: BRAND.orange }} aria-hidden />
             Expectativa honesta: na primeira vez, o modelo de IA (cerca de 164 MB) é baixado e fica em cache.
             Em GPU integrada ou celular, a separação pode levar minutos — o app mostra o progresso e o tempo restante.
           </p>
-          <p className="flex gap-3 rounded-2xl border p-5 text-sm leading-relaxed" style={{ borderColor: "#3A332E", color: BRAND.muted }}>
+          <p className="flex gap-3 rounded-2xl border p-5 text-sm leading-relaxed" style={{ backgroundColor: "rgba(38,34,31,0.78)", borderColor: "#4A4038", color: BRAND.muted }}>
             <MonitorSmartphone className="size-5 shrink-0" style={{ color: BRAND.orange }} aria-hidden />
             Seus projetos ficam salvos no próprio navegador e sobrevivem ao recarregar a página.
             Apagar os dados do site no navegador apaga os projetos — exporte o que quiser guardar.
           </p>
+        </div>
         </div>
       </section>
 
@@ -240,7 +257,7 @@ export default function LandingPage() {
         <h2 className="text-center text-2xl font-black sm:text-3xl">Perguntas frequentes</h2>
         <div className="mt-8 space-y-3">
           {FAQ.map((item) => (
-            <details key={item.q} className="rounded-2xl border p-5" style={{ backgroundColor: BRAND.graphiteSurface, borderColor: "#3A332E" }}>
+            <details key={item.q} className="rounded-2xl border p-5" style={{ backgroundColor: "rgba(50,44,40,0.88)", borderColor: "#4A4038" }}>
               <summary className="cursor-pointer font-bold">{item.q}</summary>
               <p className="mt-2 text-sm leading-relaxed" style={{ color: BRAND.muted }}>{item.a}</p>
             </details>
@@ -248,22 +265,23 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* CTA FINAL — âncora compatível com links antigos /#app; mesma imagem
-          integrada como fundo da faixa inteira, fundindo no grafite. */}
+      {/* CTA FINAL — âncora compatível com links antigos /#app; onda
+          arco-íris (fundo xadrez removido, composta sobre grafite)
+          integrada como fundo da faixa inteira. */}
       <section id="app" className="relative isolate scroll-mt-20 overflow-hidden px-4 pb-20 pt-16 text-center">
         <div aria-hidden className="absolute inset-0 -z-10">
           <div
             className="absolute inset-0 bg-cover bg-center"
             style={{
-              backgroundImage: "url(/bg-hero.jpg)",
-              filter: "hue-rotate(-150deg) saturate(1.35) brightness(0.55)",
+              backgroundImage: `url(${ONDA_ARCOIRIS})`,
+              filter: "saturate(1.05) brightness(0.82)",
             }}
           />
           <div
             className="absolute inset-0"
             style={{
               background:
-                "linear-gradient(180deg, #26221F 0%, rgba(38,34,31,0.62) 35%, rgba(38,34,31,0.78) 100%)",
+                "linear-gradient(180deg, #26221F 0%, rgba(38,34,31,0.55) 35%, rgba(38,34,31,0.72) 100%)",
             }}
           />
         </div>

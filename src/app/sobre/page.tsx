@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AdSlot, SiteShell } from "@/components/site/site-shell";
 import { BRAND } from "@/lib/site";
+import { ONDA_ARCOIRIS } from "@/lib/landing-images";
 
 export const metadata: Metadata = {
   title: "Sobre",
@@ -22,8 +23,27 @@ export const metadata: Metadata = {
 export default function SobrePage() {
   return (
     <SiteShell>
-      <article className="mx-auto max-w-3xl px-4 py-14">
-        <h1 className="text-3xl font-black sm:text-4xl">Sobre o Vocal Remover Web</h1>
+      {/* Cabeçalho com a onda arco-íris integrada como fundo, fundindo
+          no grafite da página (sem bloco solto). */}
+      <section className="relative isolate overflow-hidden">
+        <div aria-hidden className="absolute inset-0 -z-10">
+          <div
+            className="absolute inset-0 bg-cover bg-center"
+            style={{ backgroundImage: `url(${ONDA_ARCOIRIS})`, filter: "saturate(1.05) brightness(0.8)" }}
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                "linear-gradient(180deg, rgba(38,34,31,0.72) 0%, rgba(38,34,31,0.58) 55%, #26221F 100%)",
+            }}
+          />
+        </div>
+        <div className="mx-auto max-w-3xl px-4 pb-16 pt-14">
+          <h1 className="text-3xl font-black sm:text-4xl">Sobre o Vocal Remover Web</h1>
+        </div>
+      </section>
+      <article className="mx-auto max-w-3xl px-4 pb-14">
         <div className="mt-6 space-y-5 leading-relaxed" style={{ color: BRAND.muted }}>
           <p>
             O Vocal Remover Web é um estúdio de karaokê brasileiro que roda inteiro no navegador:
